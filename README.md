@@ -171,10 +171,8 @@ closes voting. Anonymous suggestions hide the author's name; their verdict comes
 
 The `fun` module. No setup.
 
-- `/8ball question`, `/coinflip`, `/roll [dice]` (`d20`, `2d6`, `3d8+2`), `/choose options` (comma separated),
-  `/rps pick` against lobo.
-- `/cat`, `/dog`, `/meme` pull from TheCatAPI, dog.ceo, and meme-api.com (NSFW and spoiler memes skipped).
-- `/ship first [second]` and `/rate thing` give the same score every time for the same inputs.
+- `/coinflip` flips a coin.
+- `/dog` posts a random dog picture from dog.ceo.
 - `/trivia [category] [difficulty]` from Open Trivia DB: everyone gets one guess, the answer and who got it
   show after 20 seconds.
 - `/tictactoe [opponent]` with buttons. Leave opponent empty to play lobo, which doesn't lose. The game lives
@@ -192,24 +190,3 @@ The `utils` module. No setup.
   to back out). It ends on its own and pings the winners; people who left the server can't win.
   `/giveaway end number` ends it early, `/giveaway reroll number [count]` draws someone who hasn't won yet, and
   `/giveaway list` shows what's running. Needs Manage Server.
-
-## PrizePicks
-
-The `pp` module posts a card in Discord a few seconds after a tracked profile places a new slip.
-
-- `/pp track profile [channel]` takes a share link (`app.prizepicks.com/p/<id>`) or the id. Slips already open when
-  you track someone aren't posted. `/pp untrack profile`, `/pp list` (also says whether the watcher is running).
-  Needs Manage Server. Profiles have to be public.
-- PrizePicks blocks servers and headless browsers, so the polling runs on a Mac with Google Chrome: `npm run pp:watch`.
-  It opens its own Chrome window (keep it open, and solve a captcha there if PrizePicks asks), checks every tracked
-  profile every 5 seconds (`PP_POLL_MS`), and sends open slips to lobo, which posts only the new ones.
-  If Discord has a hiccup while posting a slip, that slip posts on the next check instead of being skipped.
-  If Chrome closes or stops answering, the watcher logs why and reopens it. If the watcher process itself dies,
-  `pp:watch` logs the exit code and starts it again (10s, backing off to 5 min while it keeps crashing).
-- Chrome stays minimized in the Dock. On a captcha it pops up and macOS shows a notification; it minimizes again
-  once the captcha is solved. `PP_SHOW_CHROME=1` keeps the window up.
-- `npm run pp:autostart -- on` runs the watcher in the background and starts it at every login (logs in
-  `scripts/.pp-watch.log`). Add `--stay-awake` to keep the Mac from idle-sleeping while it runs. `off` and `status`
-  do what they say. Slips only come in while the Mac is awake.
-- `PP_WATCHER_TOKEN` must match in the Mac's `.env` and on Railway. `LOBO_URL` defaults to the Railway host.
-- `npm run pp:probe [id...]` saves raw lineup JSON to `scripts/.pp-out/` for debugging the parser.
