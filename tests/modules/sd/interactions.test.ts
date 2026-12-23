@@ -1,5 +1,5 @@
 import type { Interaction } from 'discord.js';
-import { beforeEach, describe, expect, it, vi } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import handler from '../../../src/modules/sd/events/interactions.js';
 import { createMeeting } from '../../../src/modules/sd/lib/meetings.js';
 import { closeStandup, configureStandup, openStandup } from '../../../src/modules/sd/lib/standups.js';
@@ -36,6 +36,14 @@ const replyText = (i: { reply: { mock: { calls: unknown[][] } } }) =>
   embeds(i.reply.mock.calls[0]![0] as never)[0]!.description;
 
 describe('sd interaction handler', () => {
+  // Jobs and buttons read the real clock, so pin it before the meeting starts.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(async () => {
     await resetDb();
     await configureStandup(

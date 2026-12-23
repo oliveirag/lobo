@@ -36,6 +36,14 @@ const input = (extra: Partial<MeetingInput> = {}): MeetingInput => ({
 const jobsOf = (type: string) => prisma.job.findMany({ where: { type }, orderBy: { runAt: 'asc' } });
 
 describe('meetings', () => {
+  // Jobs and buttons read the real clock, so pin it before the meeting starts.
+  beforeEach(() => {
+    vi.useFakeTimers({ toFake: ['Date'], now });
+  });
+  afterEach(() => {
+    vi.useRealTimers();
+  });
+
   beforeEach(resetDb);
   afterEach(() => vi.restoreAllMocks());
 

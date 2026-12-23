@@ -20,8 +20,8 @@ export interface IngestResult {
 
 type Target = { guildId: string; channelId: string };
 
-// SQLite has one writer. Concurrent interactive transactions time out waiting on each other under a
-// burst (a Jira bulk transition), so deliveries are ingested one at a time in this process.
+// Deliveries are ingested one at a time, so each one sees the events stored before it. "Back to green"
+// depends on that.
 let queue: Promise<unknown> = Promise.resolve();
 
 function serialized<T>(fn: () => Promise<T>): Promise<T> {
