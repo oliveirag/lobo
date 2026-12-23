@@ -1,0 +1,493 @@
+import {
+  ChannelType,
+  Collection,
+  Guild,
+  MessageFlags,
+  PermissionsBitField,
+  RESTJSONErrorCodes,
+  type APIEmbed,
+  type PermissionResolvable,
+} from 'discord.js';
+
+// A small in-memory Discord. Servers, channels, members and messages keep their own state, so a test can
+// check what each server ends up seeing. Lookups fail with Discord's real error codes. Only the parts lobo
+// uses are here: add to these classes when a handler needs more.
+
+let nextId = 100_000_000_000_000_000n;
+const snowflake = (): string => String(nextId++);
+
+export const apiError = (code: number) => Object.assign(new Error(`Discord error ${code}`), { code });
+
+interface Jsonable {
+  toJSON(): unknown;
+}
+
+export interface Payload {
+  content?: string;
+  embeds?: (Jsonable | APIEmbed)[];
+  components?: Jsonable[];
+  flags?: unknown;
+}
+
+const json = <T>(value: unknown): T => ((value as Partial<Jsonable>).toJSON?.() ?? value) as T;
+
+/** Everything a person would read in a message: content, then each embed's title, text, fields and footer. */
+export function textOf(payload: Payload): string {
+  const parts: (string | undefined)[] = [payload.content];
+  for (const embed of (payload.embeds ?? []).map((e) => json<APIEmbed>(e))) {
+    parts.push(embed.title, embed.description, ...(embed.fields ?? []).flatMap((f) => [f.name, f.value]), embed.footer?.text);
+  }
+  return parts.filter(Boolean).join('\n');
+}
+
+export interface FakeButton {
+  customId: string;
+  label: string;
+  message: FakeMessage;
+}
+
+export class FakeUser {
+  readonly id = snowflake();
+  readonly createdAt = new Date('2020-01-01T00:00:00Z');
+  readonly createdTimestamp = this.createdAt.getTime();
+  /** Direct messages from lobo. */
+  readonly dms: Payload[] = [];
+
+  constructor(
+    readonly username: string,
+    readonly bot = false,
+  ) {}
+
+  get tag(): string {
+    return this.username;
+  }
+  get displayName(): string {
+    return this.username;
+  }
+  displayAvatarURL(): string {
+    return `https://cdn.example/${this.id}.png`;
+  }
+  async send(payload: Payload): Promise<void> {
+    this.dms.push(payload);
+  }
+  toString(): string {
+    return `<@${this.id}>`;
+  }
+}
+
+export class FakeRole {
+  readonly id = snowflake();
+  readonly managed = false;
+
+  constructor(
+    readonly guild: FakeServer,
+    readonly name: string,
+    readonly position: number,
+  ) {}
+
+  toString(): string {
+    return `<@&${this.id}>`;
+  }
+}
+
+export interface MemberOptions {
+  permissions?: PermissionResolvable;
+  roles?: FakeRole[];
+  /** Position of their highest role. lobo sits at 100, new roles at 1. */
+  rank?: number;
+}
+
+export class FakeMember {
+  readonly partial = false;
+  readonly pending = false;
+  readonly nickname = null;
+  readonly joinedAt = new Date('2026-01-01T00:00:00Z');
+  readonly permissions: PermissionsBitField;
+  readonly roles;
+
+  constructor(
+    readonly guild: FakeServer,
+    readonly user: FakeUser,
+    options: MemberOptions,
+  ) {
+    this.permissions = new PermissionsBitField(options.permissions ?? []);
+    const cache = new Collection((options.roles ?? []).map((r) => [r.id, r] as const));
+    /** Discord refuses roles from another server and roles above lobo's own. */
+    const resolve = (given: string | FakeRole | (string | FakeRole)[]): FakeRole[] =>
+      [given].flat().map((r) => {
+        const role = guild.roles.cache.get(typeof r === 'string' ? r : r.id);
+        if (!role) throw apiError(RESTJSONErrorCodes.UnknownRole);
+        if (role.position >= guild.members.me.roles.highest.position) throw apiError(RESTJSONErrorCodes.MissingPermissions);
+        return role;
+      });
+    this.roles = {
+      cache,
+      get highest(): { position: number } {
+        return { position: Math.max(options.rank ?? 0, ...cache.map((r) => r.position)) };
+      },
+      add: async (given: Parameters<typeof resolve>[0]) => {
+        for (const role of resolve(given)) cache.set(role.id, role);
+      },
+      remove: async (given: Parameters<typeof resolve>[0]) => {
+        for (const role of resolve(given)) cache.delete(role.id);
+      },
+    };
+  }
+
+  get id(): string {
+    return this.user.id;
+  }
+  get client(): FakeClient {
+    return this.guild.client;
+  }
+  get displayName(): string {
+    return this.user.displayName;
+  }
+  /** For assertions: the names of the roles they hold right now. */
+  get roleNames(): string[] {
+    return this.roles.cache.map((r) => r.name);
+  }
+  displayAvatarURL(): string {
+    return this.user.displayAvatarURL();
+  }
+  send(payload: Payload): Promise<void> {
+    return this.user.send(payload);
+  }
+  toString(): string {
+    return String(this.user);
+  }
+}
+
+export class FakeMessage {
+  readonly id = snowflake();
+  readonly partial = false;
+  readonly createdAt = new Date();
+  readonly attachments = new Collection<string, never>();
+  /** For assertions: emoji lobo reacted with. */
+  readonly loboReactions: string[] = [];
+
+  constructor(
+    readonly channel: FakeChannel,
+    readonly author: FakeUser,
+    private payload: Payload,
+  ) {}
+
+  get client(): FakeClient {
+    return this.channel.client;
+  }
+  get guild(): FakeServer {
+    return this.channel.guild;
+  }
+  get guildId(): string {
+    return this.guild.id;
+  }
+  get channelId(): string {
+    return this.channel.id;
+  }
+  get member(): FakeMember | null {
+    return this.guild.members.cache.get(this.author.id) ?? null;
+  }
+  get content(): string {
+    return this.payload.content ?? '';
+  }
+  get url(): string {
+    return `https://discord.com/channels/${this.guildId}/${this.channelId}/${this.id}`;
+  }
+  /** For assertions: everything a person would read in it. */
+  get text(): string {
+    return textOf(this.payload);
+  }
+  get buttons(): FakeButton[] {
+    type Row = { components: { custom_id?: string; label?: string }[] };
+    return (this.payload.components ?? [])
+      .flatMap((row) => json<Row>(row).components)
+      .flatMap((c) => (c.custom_id && c.label ? [{ customId: c.custom_id, label: c.label, message: this }] : []));
+  }
+  inGuild(): boolean {
+    return true;
+  }
+  async react(emoji: string): Promise<void> {
+    this.loboReactions.push(emoji);
+  }
+  async edit(payload: Payload): Promise<this> {
+    this.payload = { ...this.payload, ...payload };
+    return this;
+  }
+  reply(payload: Payload): Promise<FakeMessage> {
+    return this.channel.send(payload);
+  }
+}
+
+export class FakeChannel {
+  readonly id = snowflake();
+  readonly type = ChannelType.GuildText;
+  readonly parentId = null;
+  /** Set this to make lobo's next posts here fail. */
+  failWith: Error | null = null;
+  private readonly all = new Collection<string, FakeMessage>();
+  readonly messages = {
+    cache: this.all,
+    fetch: async (id: string): Promise<FakeMessage> => {
+      const message = this.all.get(id);
+      if (!message) throw apiError(RESTJSONErrorCodes.UnknownMessage);
+      return message;
+    },
+    delete: async (id: string): Promise<void> => {
+      if (!this.all.delete(id)) throw apiError(RESTJSONErrorCodes.UnknownMessage);
+    },
+  };
+
+  constructor(
+    readonly guild: FakeServer,
+    readonly name: string,
+  ) {}
+
+  get client(): FakeClient {
+    return this.guild.client;
+  }
+  get guildId(): string {
+    return this.guild.id;
+  }
+  /** For assertions: lobo's messages here, oldest first. */
+  get sent(): FakeMessage[] {
+    return [...this.all.values()].filter((m) => m.author === this.client.user);
+  }
+  /** A message written by a person. */
+  post(author: FakeMember, content: string): FakeMessage {
+    return this.store(author.user, { content });
+  }
+  private store(author: FakeUser, payload: Payload): FakeMessage {
+    const message = new FakeMessage(this, author, payload);
+    this.all.set(message.id, message);
+    return message;
+  }
+  async send(payload: Payload): Promise<FakeMessage> {
+    if (this.failWith) throw this.failWith;
+    return this.store(this.client.user, payload);
+  }
+  async sendTyping(): Promise<void> {}
+  permissionsFor(): PermissionsBitField {
+    return new PermissionsBitField(PermissionsBitField.All);
+  }
+  isTextBased(): boolean {
+    return true;
+  }
+  isSendable(): boolean {
+    return true;
+  }
+  isThread(): boolean {
+    return false;
+  }
+  isDMBased(): boolean {
+    return false;
+  }
+  toString(): string {
+    return `<#${this.id}>`;
+  }
+}
+
+export class FakeServer {
+  readonly id = snowflake();
+  readonly available = true;
+  readonly ownerId = snowflake();
+  readonly channels = { cache: new Collection<string, FakeChannel>() };
+  readonly roles = { cache: new Collection<string, FakeRole>() };
+  readonly members;
+
+  constructor(
+    readonly client: FakeClient,
+    readonly name: string,
+  ) {
+    const cache = new Collection<string, FakeMember>();
+    this.members = {
+      cache,
+      me: new FakeMember(this, client.user, { permissions: PermissionsBitField.All, rank: 100 }),
+      fetch: async (id: string): Promise<FakeMember> => {
+        const member = cache.get(id);
+        if (!member) throw apiError(RESTJSONErrorCodes.UnknownMember);
+        return member;
+      },
+    };
+    cache.set(client.user.id, this.members.me);
+  }
+
+  get memberCount(): number {
+    return this.members.cache.size;
+  }
+
+  /** The channel with this name, created the first time. */
+  channel(name: string): FakeChannel {
+    const existing = this.channels.cache.find((c) => c.name === name);
+    if (existing) return existing;
+    const channel = new FakeChannel(this, name);
+    this.channels.cache.set(channel.id, channel);
+    return channel;
+  }
+
+  role(name: string, position = 1): FakeRole {
+    const role = new FakeRole(this, name, position);
+    this.roles.cache.set(role.id, role);
+    return role;
+  }
+
+  /** Someone in this server. Pass a user to put the same person in several servers. */
+  member(who: string | FakeUser, options: MemberOptions = {}): FakeMember {
+    const member = new FakeMember(this, typeof who === 'string' ? new FakeUser(who) : who, options);
+    this.members.cache.set(member.id, member);
+    return member;
+  }
+}
+// lobo recognizes servers in event arguments with `instanceof Guild`.
+Object.setPrototypeOf(FakeServer.prototype, Guild.prototype);
+
+type Listener = (...args: unknown[]) => unknown;
+
+export class FakeClient {
+  readonly user = new FakeUser('lobo', true);
+  /** Only the servers lobo is in. */
+  readonly guilds = {
+    cache: new Collection<string, FakeServer>(),
+    fetch: async (id: string): Promise<FakeServer> => {
+      const server = this.guilds.cache.get(id);
+      if (!server) throw apiError(RESTJSONErrorCodes.UnknownGuild);
+      return server;
+    },
+  };
+  private readonly listeners = new Map<string, Listener[]>();
+
+  readonly channels = (() => {
+    const all = () => new Collection([...this.guilds.cache.values()].flatMap((s) => [...s.channels.cache]));
+    return {
+      get cache() {
+        return all();
+      },
+      fetch: async (id: string): Promise<FakeChannel> => {
+        const channel = all().get(id);
+        if (!channel) throw apiError(RESTJSONErrorCodes.MissingAccess);
+        return channel;
+      },
+    };
+  })();
+
+  readonly users = {
+    fetch: async (id: string): Promise<FakeUser> => {
+      const member = [...this.guilds.cache.values()].map((s) => s.members.cache.get(id)).find(Boolean);
+      if (!member) throw apiError(RESTJSONErrorCodes.UnknownUser);
+      return member.user;
+    },
+    send: async (id: string, payload: Payload): Promise<void> => (await this.users.fetch(id)).send(payload),
+  };
+
+  on(name: string, listener: Listener): this {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+    return this;
+  }
+  once(name: string, listener: Listener): this {
+    const wrapped: Listener = (...args) => {
+      this.listeners.set(name, (this.listeners.get(name) ?? []).filter((l) => l !== wrapped));
+      return listener(...args);
+    };
+    return this.on(name, wrapped);
+  }
+  /** Unlike the real client, resolves once every handler has finished. */
+  async emit(name: string, ...args: unknown[]): Promise<void> {
+    await Promise.all((this.listeners.get(name) ?? []).map((listener) => listener(...args)));
+  }
+}
+
+/** The parts every interaction shares. It also records what lobo answered. */
+export class FakeInteraction {
+  replied = false;
+  deferred = false;
+  modal: unknown = null;
+  private readonly answers: Payload[] = [];
+  private deferredFlags: unknown;
+
+  constructor(
+    private readonly kind: 'command' | 'button',
+    readonly member: FakeMember,
+    readonly channel: FakeChannel,
+    readonly message: FakeMessage | null = null,
+  ) {}
+
+  get client(): FakeClient {
+    return this.member.client;
+  }
+  get user(): FakeUser {
+    return this.member.user;
+  }
+  get guild(): FakeServer {
+    return this.member.guild;
+  }
+  get guildId(): string {
+    return this.guild.id;
+  }
+  get channelId(): string {
+    return this.channel.id;
+  }
+  get memberPermissions(): PermissionsBitField {
+    return this.member.permissions;
+  }
+
+  /** For assertions: everything lobo answered with. */
+  get text(): string {
+    return this.answers.map(textOf).join('\n');
+  }
+  /** For assertions: whether only the person who asked can see the answer. */
+  get ephemeral(): boolean {
+    return this.answers.length > 0 && this.answers.every((a) => a.flags === MessageFlags.Ephemeral);
+  }
+
+  inGuild(): boolean {
+    return true;
+  }
+  inCachedGuild(): boolean {
+    return true;
+  }
+  isChatInputCommand(): boolean {
+    return this.kind === 'command';
+  }
+  isButton(): boolean {
+    return this.kind === 'button';
+  }
+  isStringSelectMenu(): boolean {
+    return false;
+  }
+  isModalSubmit(): boolean {
+    return false;
+  }
+
+  /** Discord takes one first response per interaction. */
+  private first(): void {
+    if (this.replied || this.deferred) throw apiError(RESTJSONErrorCodes.InteractionHasAlreadyBeenAcknowledged);
+  }
+  async reply(payload: Payload): Promise<void> {
+    this.first();
+    this.replied = true;
+    this.answers.push(payload);
+  }
+  async deferReply(payload: Payload = {}): Promise<void> {
+    this.first();
+    this.deferred = true;
+    this.deferredFlags = payload.flags;
+  }
+  async editReply(payload: Payload): Promise<void> {
+    if (!this.replied && !this.deferred) throw new Error('Edited a reply before sending one');
+    this.replied = true;
+    this.answers.splice(0, 1, { flags: this.deferredFlags ?? this.answers[0]?.flags, ...payload });
+  }
+  async followUp(payload: Payload): Promise<void> {
+    if (!this.replied && !this.deferred) throw new Error('Followed up before replying');
+    this.answers.push(payload);
+  }
+  async update(payload: Payload): Promise<void> {
+    this.first();
+    this.replied = true;
+    await this.message?.edit(payload);
+  }
+  async showModal(modal: unknown): Promise<void> {
+    this.first();
+    this.replied = true;
+    this.modal = modal;
+  }
+}
