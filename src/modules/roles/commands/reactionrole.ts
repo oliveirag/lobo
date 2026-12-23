@@ -58,7 +58,7 @@ export default command({
     const emoji = parseEmoji(interaction.options.getString('emoji', true));
 
     if (sub === 'remove') {
-      const { count } = await prisma.reactionRole.deleteMany({ where: { messageId: link.messageId, emoji: emoji.key } });
+      const { count } = await prisma.reactionRole.deleteMany({ where: { guildId, messageId: link.messageId, emoji: emoji.key } });
       if (count === 0) throw new UserError("That emoji isn't mapped on that message.");
       await interaction.reply({ embeds: [ok(`Removed ${emoji.display} from that message.`)], flags: MessageFlags.Ephemeral });
       return;
@@ -70,7 +70,10 @@ export default command({
       throw new UserError(`This server has ${MAX_REACTION_ROLES} reaction roles already.`);
     }
     const channel = await interaction.client.channels.fetch(link.channelId).catch(() => null);
-    if (!channel?.isTextBased()) throw new UserError("I can't see that channel.");
+    // The link is typed by hand, so its server id proves nothing. Trust the channel's own server.
+    if (!channel?.isTextBased() || channel.isDMBased() || channel.guildId !== guildId) {
+      throw new UserError("I can't see that channel.");
+    }
     const message = await channel.messages.fetch(link.messageId).catch(() => null);
     if (!message) throw new UserError("I can't find that message.");
     try {
@@ -81,7 +84,7 @@ export default command({
     await prisma.reactionRole.upsert({
       where: { messageId_emoji: { messageId: link.messageId, emoji: emoji.key } },
       create: { guildId, channelId: link.channelId, messageId: link.messageId, emoji: emoji.key, roleId: role.id },
-      update: { roleId: role.id },
+      update: { guildId, channelId: link.channelId, roleId: role.id },
     });
     await interaction.reply({ embeds: [ok(`Reacting with ${emoji.display} on that message gives ${role}.`)], flags: MessageFlags.Ephemeral });
   },

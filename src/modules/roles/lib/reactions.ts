@@ -22,7 +22,8 @@ export async function applyReaction(
   const mapping = await prisma.reactionRole.findUnique({
     where: { messageId_emoji: { messageId: reaction.message.id, emoji: key } },
   });
-  if (!mapping) return;
+  // Older mappings could point at another server's message.
+  if (!mapping || mapping.guildId !== reaction.message.guildId) return;
   try {
     const guild = await reaction.client.guilds.fetch(mapping.guildId);
     const member = await guild.members.fetch(user.id);
