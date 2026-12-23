@@ -78,7 +78,7 @@ const sprints = z.object({
   ),
 });
 const issuePage = z.object({
-  total: z.number().optional(),
+  nextPageToken: z.string().nullish(),
   issues: z.array(
     z.object({
       key: z.string(),
@@ -120,15 +120,12 @@ export async function activeSprint(
   if (!sprint) return null;
 
   const issues: SprintIssue[] = [];
-  for (let startAt = 0; startAt < MAX_ISSUES; ) {
-    const page = issuePage.parse(
-      await jiraGet(
-        creds,
-        `/rest/agile/1.0/sprint/${sprint.id}/issue?fields=summary,status,assignee&maxResults=100&startAt=${startAt}`,
-        fetchImpl,
-      ),
-    );
-    for (const issue of page.issues) {
+  const firstPage = `/rest/software/1.0/sprint/${sprint.id}/issue?fields=summary,status,assignee&maxResults=100`;
+  const seenTokens = new Set<string>();
+  let path = firstPage;
+  while (true) {
+    const page = issuePage.parse(await jiraGet(creds, path, fetchImpl));
+    for (const issue of page.issues.slice(0, MAX_ISSUES - issues.length)) {
       const f = issue.fields;
       issues.push({
         key: issue.key,
@@ -139,8 +136,11 @@ export async function activeSprint(
         assigneeName: f.assignee?.displayName ?? null,
       });
     }
-    startAt += page.issues.length;
-    if (page.issues.length === 0 || startAt >= (page.total ?? 0)) break;
+    const token = page.nextPageToken;
+    if (issues.length >= MAX_ISSUES || !token) break;
+    if (seenTokens.has(token)) throw new Error('Jira repeated a sprint page token');
+    seenTokens.add(token);
+    path = `${firstPage}&nextPageToken=${encodeURIComponent(token)}`;
   }
 
   return {
