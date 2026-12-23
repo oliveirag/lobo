@@ -1,6 +1,7 @@
 import {
   ChannelType,
   Collection,
+  ComponentType,
   Guild,
   MessageFlags,
   PermissionsBitField,
@@ -40,6 +41,13 @@ export function textOf(payload: Payload): string {
   return parts.filter(Boolean).join('\n');
 }
 
+const MAX_CONTENT = 2_000;
+
+/** Discord refuses long messages. The embed builders already check their own limits. */
+function checkLength(payload: Payload): void {
+  if ((payload.content?.length ?? 0) > MAX_CONTENT) throw apiError(RESTJSONErrorCodes.InvalidFormBodyOrContentType);
+}
+
 export interface FakeButton {
   customId: string;
   label: string;
@@ -54,9 +62,12 @@ export class FakeUser {
   readonly dms: Payload[] = [];
 
   constructor(
+    private readonly client: FakeClient,
     readonly username: string,
     readonly bot = false,
-  ) {}
+  ) {
+    client.people.set(this.id, this);
+  }
 
   get tag(): string {
     return this.username;
@@ -67,7 +78,12 @@ export class FakeUser {
   displayAvatarURL(): string {
     return `https://cdn.example/${this.id}.png`;
   }
+  /** A bot can only DM people it shares a server with. */
   async send(payload: Payload): Promise<void> {
+    checkLength(payload);
+    if (!this.client.guilds.cache.some((s) => s.members.cache.has(this.id))) {
+      throw apiError(RESTJSONErrorCodes.CannotSendMessagesToThisUserDueToHavingNoMutualGuilds);
+    }
     this.dms.push(payload);
   }
   toString(): string {
@@ -198,10 +214,11 @@ export class FakeMessage {
     return textOf(this.payload);
   }
   get buttons(): FakeButton[] {
-    type Row = { components: { custom_id?: string; label?: string }[] };
+    type Row = { components: { type: ComponentType; custom_id?: string; label?: string; emoji?: { name?: string } }[] };
     return (this.payload.components ?? [])
       .flatMap((row) => json<Row>(row).components)
-      .flatMap((c) => (c.custom_id && c.label ? [{ customId: c.custom_id, label: c.label, message: this }] : []));
+      .filter((c) => c.type === ComponentType.Button && c.custom_id)
+      .map((c) => ({ customId: c.custom_id!, label: c.label ?? c.emoji?.name ?? '', message: this }));
   }
   inGuild(): boolean {
     return true;
@@ -210,6 +227,7 @@ export class FakeMessage {
     this.loboReactions.push(emoji);
   }
   async edit(payload: Payload): Promise<this> {
+    checkLength(payload);
     this.payload = { ...this.payload, ...payload };
     return this;
   }
@@ -263,6 +281,7 @@ export class FakeChannel {
   }
   async send(payload: Payload): Promise<FakeMessage> {
     if (this.failWith) throw this.failWith;
+    checkLength(payload);
     return this.store(this.client.user, payload);
   }
   async sendTyping(): Promise<void> {}
@@ -331,7 +350,7 @@ export class FakeServer {
 
   /** Someone in this server. Pass a user to put the same person in several servers. */
   member(who: string | FakeUser, options: MemberOptions = {}): FakeMember {
-    const member = new FakeMember(this, typeof who === 'string' ? new FakeUser(who) : who, options);
+    const member = new FakeMember(this, typeof who === 'string' ? new FakeUser(this.client, who) : who, options);
     this.members.cache.set(member.id, member);
     return member;
   }
@@ -342,7 +361,10 @@ Object.setPrototypeOf(FakeServer.prototype, Guild.prototype);
 type Listener = (...args: unknown[]) => unknown;
 
 export class FakeClient {
-  readonly user = new FakeUser('lobo', true);
+  /** Everyone and every server Discord knows about, including servers lobo has left. */
+  readonly people = new Map<string, FakeUser>();
+  readonly servers: FakeServer[] = [];
+  readonly user = new FakeUser(this, 'lobo', true);
   /** Only the servers lobo is in. */
   readonly guilds = {
     cache: new Collection<string, FakeServer>(),
@@ -362,17 +384,18 @@ export class FakeClient {
       },
       fetch: async (id: string): Promise<FakeChannel> => {
         const channel = all().get(id);
-        if (!channel) throw apiError(RESTJSONErrorCodes.MissingAccess);
-        return channel;
+        if (channel) return channel;
+        const exists = this.servers.some((s) => s.channels.cache.has(id));
+        throw apiError(exists ? RESTJSONErrorCodes.MissingAccess : RESTJSONErrorCodes.UnknownChannel);
       },
     };
   })();
 
   readonly users = {
     fetch: async (id: string): Promise<FakeUser> => {
-      const member = [...this.guilds.cache.values()].map((s) => s.members.cache.get(id)).find(Boolean);
-      if (!member) throw apiError(RESTJSONErrorCodes.UnknownUser);
-      return member.user;
+      const user = this.people.get(id);
+      if (!user) throw apiError(RESTJSONErrorCodes.UnknownUser);
+      return user;
     },
     send: async (id: string, payload: Payload): Promise<void> => (await this.users.fetch(id)).send(payload),
   };
@@ -460,6 +483,7 @@ export class BotInteraction {
     if (this.replied || this.deferred) throw apiError(RESTJSONErrorCodes.InteractionHasAlreadyBeenAcknowledged);
   }
   async reply(payload: Payload): Promise<void> {
+    checkLength(payload);
     this.first();
     this.replied = true;
     this.answers.push(payload);
@@ -470,11 +494,13 @@ export class BotInteraction {
     this.deferredFlags = payload.flags;
   }
   async editReply(payload: Payload): Promise<void> {
+    checkLength(payload);
     if (!this.replied && !this.deferred) throw new Error('Edited a reply before sending one');
     this.replied = true;
     this.answers.splice(0, 1, { flags: this.deferredFlags ?? this.answers[0]?.flags, ...payload });
   }
   async followUp(payload: Payload): Promise<void> {
+    checkLength(payload);
     if (!this.replied && !this.deferred) throw new Error('Followed up before replying');
     this.answers.push(payload);
   }

@@ -9,4 +9,8 @@ function oneConnection(url: string | undefined): string | undefined {
   return `${url}${url.includes('?') ? '&' : '?'}connection_limit=1`;
 }
 
-export const prisma = new PrismaClient({ datasourceUrl: oneConnection(process.env.DATABASE_URL) });
+export const prisma = new PrismaClient({
+  datasourceUrl: oneConnection(process.env.DATABASE_URL),
+  // Transactions leave the line after 2 seconds by default, too soon now that every query waits in it.
+  transactionOptions: { maxWait: 10_000 },
+});

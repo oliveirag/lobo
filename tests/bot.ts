@@ -100,12 +100,13 @@ export class TestBot {
   /** A server lobo is already in. */
   server(name: string): FakeServer {
     const server = new FakeServer(this.client, name);
+    this.client.servers.push(server);
     this.client.guilds.cache.set(server.id, server);
     return server;
   }
 
   user(name: string): FakeUser {
-    return new FakeUser(name);
+    return new FakeUser(this.client, name);
   }
 
   /** Runs a slash command, like `command(mia, 'config dev add', { source: 'github', ... })`. */
@@ -228,8 +229,11 @@ function checkOptions(registry: Registry, path: string, options: Options): void 
   for (const option of known) {
     if (option.required && !(option.name in options)) throw new Error(`/${path} needs the option ${option.name}`);
   }
-  for (const given of Object.keys(options)) {
-    if (!known.some((o) => o.name === given)) throw new Error(`/${path} has no option ${given}`);
+  for (const [given, value] of Object.entries(options)) {
+    const option = known.find((o) => o.name === given);
+    if (!option) throw new Error(`/${path} has no option ${given}`);
+    const choices = 'choices' in option ? option.choices : undefined;
+    if (choices && !choices.some((c) => c.value === value)) throw new Error(`/${path} has no choice ${String(value)} for ${given}`);
   }
 }
 

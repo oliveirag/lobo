@@ -202,11 +202,45 @@ describe('the test bot itself', () => {
     await bot.stop();
   });
 
+  it('fails the way Discord does for a deleted channel and a DM to a stranger', async () => {
+    const bot = await startBot();
+    const a = bot.server('Alpha');
+    const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
+    await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r', channel: a.channel('dev') });
+    a.channels.cache.delete(a.channel('dev').id);
+    await bot.github('pull_request', mergedPr);
+    await bot.runDueJobs();
+    // lobo drops the feed only when Discord says the channel is gone.
+    expect((await bot.command(mia, 'config dev list')).text).toContain('No feeds yet');
+    await expect(bot.user('ana').send({ content: 'hi' })).rejects.toMatchObject({ code: 50278 });
+    await bot.stop();
+  });
+
+  it('refuses messages that are too long for Discord', async () => {
+    const bot = await startBot();
+    await expect(bot.server('Alpha').channel('general').send({ content: 'x'.repeat(2001) })).rejects.toMatchObject({ code: 50035 });
+    await bot.stop();
+  });
+
+  it('can click buttons that only have an emoji', async () => {
+    const bot = await startBot();
+    const a = bot.server('Alpha');
+    await bot.command(a.member('mia', { permissions: PermissionFlagsBits.ManageGuild }), 'config suggestions channel', {
+      channel: a.channel('ideas'),
+      threads: false,
+    });
+    await bot.command(a.member('ana'), 'suggest', { idea: 'More dogs' });
+    const [up] = a.channel('ideas').sent[0]!.buttons;
+    expect((await bot.click(a.member('ben'), up!)).text).toContain('Vote counted');
+    await bot.stop();
+  });
+
   it('refuses commands and options Discord would never send', async () => {
     const bot = await startBot();
     const ana = bot.server('Alpha').member('ana');
     await expect(bot.command(ana, 'nope')).rejects.toThrow(/no command/i);
     await expect(bot.command(ana, 'reactionrole add', { message: 'x' })).rejects.toThrow(/needs the option emoji/);
+    await expect(bot.command(ana, 'config dev add', { source: 'githb', target: 'o/r', channel: 'x' })).rejects.toThrow(/githb/);
     await expect(bot.command(ana, 'coinflip', { side: 'heads' })).rejects.toThrow(/has no option side/);
     await bot.stop();
   });
