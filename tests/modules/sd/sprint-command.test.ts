@@ -133,6 +133,17 @@ describe('/sprint', () => {
     expect(tokens).toEqual([null, 'a', 'b']);
   });
 
+  it('gives up with the generic error when Jira keeps sending empty pages', async () => {
+    const pages: Record<string, Page> = { '': { issues: [], nextPageToken: 'p1' } };
+    for (let i = 1; i < 60; i++) pages[`p${i}`] = { issues: [], nextPageToken: `p${i + 1}` };
+    pages.p60 = { issues: [] };
+    const tokens = fakeJira(pages);
+
+    const reply = await runSprint();
+    expect(reply.description).toBe("✕ Something broke on my end. It's been logged.");
+    expect(tokens).toHaveLength(50);
+  });
+
   it('reports no active sprint', async () => {
     fakeJira({}, { sprints: Response.json({ values: [] }) });
     expect((await runSprint()).description).toBe('SD has no active sprint right now.');

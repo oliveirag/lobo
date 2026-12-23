@@ -42,6 +42,7 @@ export class JiraApiError extends Error {
 }
 
 const MAX_ISSUES = 500;
+const MAX_PAGES = 50;
 
 async function jiraGet(creds: JiraCreds, path: string, fetchImpl: FetchLike): Promise<unknown> {
   const auth = Buffer.from(`${creds.email}:${creds.token}`).toString('base64');
@@ -140,6 +141,7 @@ export async function activeSprint(
     if (issues.length >= MAX_ISSUES || !token) break;
     if (seenTokens.has(token)) throw new Error('Jira repeated a sprint page token');
     seenTokens.add(token);
+    if (seenTokens.size >= MAX_PAGES) throw new Error(`Jira sent more than ${MAX_PAGES} sprint pages`);
     path = `${firstPage}&nextPageToken=${encodeURIComponent(token)}`;
   }
 
