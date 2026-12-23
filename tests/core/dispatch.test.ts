@@ -1,9 +1,11 @@
-import { describe, expect, it, vi } from 'vitest';
+import { fileURLToPath } from 'node:url';
+import { afterEach, beforeAll, describe, expect, it, vi } from 'vitest';
 import { Cooldowns } from '../../src/core/cooldowns.js';
 import { handleCommand, type DispatchDeps } from '../../src/core/dispatch.js';
 import { UserError } from '../../src/core/errors.js';
-import { buildRegistry } from '../../src/core/loader.js';
-import type { Command } from '../../src/core/types.js';
+import { buildRegistry, loadModules } from '../../src/core/loader.js';
+import type { Command, Registry } from '../../src/core/types.js';
+import { resetDb } from '../db.js';
 import { asInteraction, fakeCommand, fakeInteraction, fakeModule, lastEmbed, silentLog, testEnv } from '../helpers.js';
 
 function setup(cmd: Command, meta: { alwaysOn?: boolean } = {}, enabled = true) {
@@ -83,5 +85,74 @@ describe('handleCommand', () => {
     const i = fakeInteraction();
     await handleCommand(asInteraction(i), deps);
     expect(lastEmbed(i.reply).description).toContain('Nope.');
+  });
+});
+
+describe('fun and giveaway commands through the real modules', () => {
+  let registry: Registry;
+
+  beforeAll(async () => {
+    registry = buildRegistry(await loadModules(fileURLToPath(new URL('../../src/modules', import.meta.url)), null));
+  });
+
+  afterEach(() => {
+    vi.unstubAllGlobals();
+    vi.useRealTimers();
+  });
+
+  async function send(commandName: string, extra: Record<string, unknown> = {}) {
+    const i = Object.assign(fakeInteraction({ commandName }), {
+      deferReply: vi.fn(async () => {
+        i.deferred = true;
+      }),
+      ...extra,
+    });
+    await handleCommand(asInteraction(i), {
+      registry,
+      env: testEnv(),
+      cooldowns: new Cooldowns(() => 0),
+      isModuleEnabled: async () => true,
+      log: silentLog(),
+    });
+    return i;
+  }
+
+  it('/coinflip lands on a side', async () => {
+    const i = await send('coinflip');
+    expect(lastEmbed(i.reply).description).toMatch(/Heads|Tails/);
+  });
+
+  it('/tictactoe starts a game against lobo', async () => {
+    const i = await send('tictactoe', { options: { getUser: () => null } });
+    expect(lastEmbed(i.reply).description).toContain("<@u1>'s turn");
+  });
+
+  it('/giveaway lists what is running', async () => {
+    await resetDb();
+    const i = await send('giveaway', { inCachedGuild: () => true, options: { getSubcommand: () => 'list' } });
+    expect(lastEmbed(i.reply).description).toContain('Nothing running');
+  });
+
+  it('/dog shows a picture', async () => {
+    const image = 'https://example.com/dog.jpg';
+    vi.stubGlobal('fetch', async () => Response.json({ message: image }));
+    const i = await send('dog');
+    expect(lastEmbed(i.editReply).image?.url).toBe(image);
+  });
+
+  it('/trivia asks a question and reveals the answer', async () => {
+    vi.useFakeTimers();
+    const question = {
+      category: 'Math',
+      difficulty: 'easy',
+      question: 'Is 2 even?',
+      correct_answer: 'True',
+      incorrect_answers: ['False'],
+    };
+    vi.stubGlobal('fetch', async () => Response.json({ response_code: 0, results: [question] }));
+    const i = await send('trivia', { id: 'round1', options: { getInteger: () => null, getString: () => null } });
+    expect(lastEmbed(i.editReply).description).toContain('Is 2 even?');
+    vi.advanceTimersByTime(20_000);
+    expect(lastEmbed(i.editReply).description).toContain('Answer: **A. True**');
   });
 });

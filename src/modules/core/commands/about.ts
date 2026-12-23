@@ -9,7 +9,7 @@ const pkg = JSON.parse(readFileSync(new URL('../../../../package.json', import.m
 export default command({
   data: new SlashCommandBuilder().setName('about').setDescription('What lobo is and what it runs.'),
   async run({ interaction, registry }) {
-    const embed = info("Gui's bot for moderation, roles, team tracking, reminders, games, and chat.", 'lobo').addFields(
+    const embed = info("Gui's bot for moderation, roles, team tools, reminders, games, and chat.", 'lobo').addFields(
       { name: 'Version', value: pkg.version, inline: true },
       { name: 'Modules', value: String(registry.modules.length), inline: true },
       { name: 'Commands', value: String(registry.commands.size), inline: true },
