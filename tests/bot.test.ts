@@ -106,7 +106,7 @@ describe('two servers sharing one bot', () => {
     expect(twin.roleNames).toEqual(['Blue']);
   });
 
-  it('stops reaching a server once lobo is removed from it', async () => {
+  it('can only post in the servers it is still in', async () => {
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
     for (const [server, channel] of [[a, devA], [b, devB]] as const) {
       await bot.command(manager(server), 'config dev add', { source: 'github', target: 'o/r', channel });
@@ -136,7 +136,8 @@ describe('two servers sharing one bot', () => {
     const reply = await bot.command(a.member('ana'), 'team link', { jira: 'ana@example.com' });
     expect(reply.text).toContain('Linked');
     expect(reply.text).not.toContain("didn't match");
-    expect((await bot.command(b.member('ben'), 'team list')).text).not.toContain('ana@example.com');
+    expect((await bot.command(a.member('al'), 'team list')).text).toContain('Jira ✓');
+    expect((await bot.command(b.member('ben'), 'team list')).text).toContain('Nobody yet.');
   });
 });
 
@@ -179,6 +180,15 @@ describe('the test bot itself', () => {
     expect(await bot.runDueJobs(runAt)).toBe(1);
     expect(a.channel('team').sent).toHaveLength(1);
     expect(await bot.runDueJobs(runAt)).toBe(0);
+    expect(vi.getMockedSystemTime()).toBeNull();
+    await bot.stop();
+  });
+
+  it('refuses to run due jobs twice at the same time, since they share one clock', async () => {
+    const bot = await startBot();
+    const first = bot.runDueJobs(new Date('2030-01-01T00:00:00Z'));
+    await expect(bot.runDueJobs()).rejects.toThrow(/already running/);
+    await first;
     expect(vi.getMockedSystemTime()).toBeNull();
     await bot.stop();
   });

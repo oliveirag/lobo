@@ -60,6 +60,7 @@ export class TestBot {
   private readonly realFetch = globalThis.fetch;
   private readonly logSpies;
   private deliveries = 0;
+  private runningJobs = false;
 
   constructor(
     private readonly registry: Registry,
@@ -134,7 +135,8 @@ export class TestBot {
     return this.client.emit(Events.MessageReactionRemove, this.reaction(message, emoji), member.user);
   }
   private reaction(message: FakeMessage, emoji: string) {
-    return { client: this.client, message, emoji: { id: null, name: emoji } };
+    const [, name = emoji, id = null] = /^<a?:(\w+):(\d+)>$/.exec(emoji) ?? [];
+    return { client: this.client, message, emoji: { id, name } };
   }
 
   memberJoins(member: FakeMember): Promise<void> {
@@ -185,6 +187,8 @@ export class TestBot {
    * A failed job counts as an error right away instead of retrying.
    */
   async runDueJobs(at = new Date()): Promise<number> {
+    if (this.runningJobs) throw new Error('Due jobs are already running');
+    this.runningJobs = true;
     const handlers = this.registry.modules.flatMap((m) => m.jobs);
     const scheduler = new Scheduler({ handlers, log, client: this.discord, maxAttempts: 1, batchSize: 10_000 });
     const pinned = vi.getMockedSystemTime();
@@ -192,6 +196,7 @@ export class TestBot {
     try {
       return await scheduler.tick();
     } finally {
+      this.runningJobs = false;
       if (pinned) vi.setSystemTime(pinned);
       else vi.useRealTimers();
     }

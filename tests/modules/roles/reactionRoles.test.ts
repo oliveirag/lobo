@@ -51,6 +51,14 @@ describe('reaction roles', () => {
     expect(ana.roleNames).toEqual([]);
   });
 
+  it('works with a custom emoji', async () => {
+    const ana = a.server.member('ana');
+    const emoji = '<:husky:123456789012345678>';
+    await bot.command(a.manager, 'reactionrole add', { message: a.post.url, emoji, role: a.blue });
+    await bot.react(ana, a.post, emoji);
+    expect(ana.roleNames).toEqual(['Blue']);
+  });
+
   it("won't add one to another server's message", async () => {
     const reply = await add(a, edited(a, b));
     expect(reply.text).toContain("I can't see that channel.");
