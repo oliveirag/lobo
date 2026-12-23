@@ -55,6 +55,11 @@ describe('reaction roles', () => {
     const reply = await add(a, edited(a, b));
     expect(reply.text).toContain("I can't see that channel.");
     expect(b.post.loboReactions).toEqual([]);
+
+    // Its own channel, but the other server's message.
+    const mixed = `https://discord.com/channels/${a.server.id}/${a.post.channelId}/${b.post.id}`;
+    expect((await add(a, mixed)).text).toContain("I can't find that message.");
+    expect(b.post.loboReactions).toEqual([]);
     expect((await bot.command(a.manager, 'reactionrole list')).text).toContain('None yet.');
   });
 

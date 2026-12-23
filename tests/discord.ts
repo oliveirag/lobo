@@ -288,7 +288,6 @@ export class FakeChannel {
 
 export class FakeServer {
   readonly id = snowflake();
-  readonly available = true;
   readonly ownerId = snowflake();
   readonly channels = { cache: new Collection<string, FakeChannel>() };
   readonly roles = { cache: new Collection<string, FakeRole>() };
@@ -396,10 +395,9 @@ export class FakeClient {
 }
 
 /** The parts every interaction shares. It also records what lobo answered. */
-export class FakeInteraction {
+export class BotInteraction {
   replied = false;
   deferred = false;
-  modal: unknown = null;
   private readonly answers: Payload[] = [];
   private deferredFlags: unknown;
 
@@ -485,9 +483,8 @@ export class FakeInteraction {
     this.replied = true;
     await this.message?.edit(payload);
   }
-  async showModal(modal: unknown): Promise<void> {
+  async showModal(): Promise<void> {
     this.first();
     this.replied = true;
-    this.modal = modal;
   }
 }

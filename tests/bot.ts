@@ -16,7 +16,7 @@ import { resetDb } from './db.js';
 import {
   FakeChannel,
   FakeClient,
-  FakeInteraction,
+  BotInteraction,
   FakeMember,
   FakeMessage,
   FakeRole,
@@ -37,7 +37,7 @@ type Options = Record<string, OptionValue>;
  * Starts from an empty database. Call `stop()` after each test: it throws if a handler logged an error
  * or anything tried to reach the internet.
  */
-export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
+export async function startBot(): Promise<TestBot> {
   await resetDb();
   return new TestBot(
     buildRegistry(await loadModules(MODULES, null)),
@@ -46,7 +46,6 @@ export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
       githubWebhookSecret: 'github-secret',
       jiraWebhookSecret: 'jira-secret',
       jira: { baseUrl: ATLASSIAN, email: 'lobo@example.com', token: 'token' },
-      ...overrides,
     }),
   );
 }
@@ -68,7 +67,10 @@ export class TestBot {
   ) {
     this.logSpies = [
       vi.spyOn(log, 'error').mockImplementation((...args) => void this.errors.push(args)),
-      vi.spyOn(log, 'warn').mockImplementation(() => {}),
+      // A TypeError in a warning means a handler hit something the fake Discord doesn't have.
+      vi.spyOn(log, 'warn').mockImplementation((...args) => {
+        if (args.some((arg) => arg instanceof TypeError)) this.errors.push(args);
+      }),
       vi.spyOn(log, 'info').mockImplementation(() => {}),
     ];
     globalThis.fetch = (input, init) => this.request(new URL(input instanceof Request ? input.url : input), init);
@@ -109,7 +111,7 @@ export class TestBot {
   async command(member: FakeMember, path: string, options: Options = {}, channel = member.guild.channel('general')) {
     const [name = '', ...subs] = path.split(' ');
     checkOptions(this.registry, path, options);
-    const interaction = Object.assign(new FakeInteraction('command', member, channel), {
+    const interaction = Object.assign(new BotInteraction('command', member, channel), {
       commandName: name,
       options: optionReader(member, subs, options),
     });
@@ -118,7 +120,7 @@ export class TestBot {
   }
 
   async click(member: FakeMember, button: FakeButton) {
-    const interaction = Object.assign(new FakeInteraction('button', member, button.message.channel, button.message), {
+    const interaction = Object.assign(new BotInteraction('button', member, button.message.channel, button.message), {
       customId: button.customId,
     });
     await this.client.emit(Events.InteractionCreate, interaction);
@@ -178,10 +180,21 @@ export class TestBot {
     });
   }
 
-  /** Runs every job due at `at`, once. A failed job counts as an error right away instead of retrying. */
-  runDueJobs(at = new Date()): Promise<number> {
+  /**
+   * Runs every job due at `at`, once, with the clock set to that moment.
+   * A failed job counts as an error right away instead of retrying.
+   */
+  async runDueJobs(at = new Date()): Promise<number> {
     const handlers = this.registry.modules.flatMap((m) => m.jobs);
-    return new Scheduler({ handlers, log, client: this.discord, now: () => at, maxAttempts: 1 }).tick();
+    const scheduler = new Scheduler({ handlers, log, client: this.discord, maxAttempts: 1, batchSize: 10_000 });
+    const pinned = vi.getMockedSystemTime();
+    vi.setSystemTime(at);
+    try {
+      return await scheduler.tick();
+    } finally {
+      if (pinned) vi.setSystemTime(pinned);
+      else vi.useRealTimers();
+    }
   }
 
   async stop(): Promise<void> {

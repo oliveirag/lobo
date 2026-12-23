@@ -1,5 +1,7 @@
 import { PermissionFlagsBits } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import { log } from '../src/core/log.js';
+import { prisma } from '../src/db.js';
 import { startBot, type TestBot } from './bot.js';
 import type { FakeServer } from './discord.js';
 
@@ -48,7 +50,7 @@ describe('two servers sharing one bot', () => {
     expect(ben.roleNames).toEqual([]);
   });
 
-  it('posts a webhook event only in the server that follows it, once the job is due', async () => {
+  it('posts a feed only in the server that connected it', async () => {
     const [dev, other] = [a.channel('dev'), b.channel('dev')];
     await bot.command(manager(a), 'config dev add', { source: 'github', target: 'o/r', channel: dev });
 
@@ -58,6 +60,15 @@ describe('two servers sharing one bot', () => {
 
     await bot.runDueJobs();
     expect(dev.sent.map((m) => m.text)).toEqual([expect.stringContaining('Ship it')]);
+    expect(other.sent).toEqual([]);
+  });
+
+  it('posts a Jira feed too, and a repeated delivery only once', async () => {
+    const [dev, other] = [a.channel('dev'), b.channel('dev')];
+    await bot.command(manager(a), 'config dev add', { source: 'jira', target: 'SD', channel: dev });
+    for (let i = 0; i < 2; i++) await bot.jira(createdIssue, { delivery: 'same' });
+    await bot.runDueJobs();
+    expect(dev.sent.map((m) => m.text)).toEqual([expect.stringContaining('SD-1 Write tests')]);
     expect(other.sent).toEqual([]);
   });
 
@@ -107,6 +118,16 @@ describe('two servers sharing one bot', () => {
     expect(devB.sent).toHaveLength(1);
   });
 
+  it('reaches a server again once lobo is added back', async () => {
+    const dev = a.channel('dev');
+    await bot.command(manager(a), 'config dev add', { source: 'github', target: 'o/r', channel: dev });
+    await bot.removedFrom(a);
+    await bot.addedTo(a);
+    await bot.github('pull_request', mergedPr);
+    await bot.runDueJobs();
+    expect(dev.sent).toHaveLength(1);
+  });
+
   it('answers Atlassian requests from the test', async () => {
     bot.atlassian = (url) => {
       expect(url.searchParams.get('query')).toBe('ana@example.com');
@@ -141,6 +162,36 @@ describe('the test bot itself', () => {
     await expect(bot.stop()).rejects.toThrow(/Discord is down/);
   });
 
+  it('fails the test when a handler needs something the fake Discord is missing', async () => {
+    const bot = await startBot();
+    // Handlers often catch these and only log a warning.
+    log.warn('something failed', new TypeError("Cannot read properties of undefined (reading 'create')"));
+    await expect(bot.stop()).rejects.toThrow(/reading 'create'/);
+  });
+
+  it('runs jobs at the time it was given, so a repeating one moves on', async () => {
+    const bot = await startBot();
+    const a = bot.server('Alpha');
+    const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
+    await bot.command(mia, 'standup config', { channel: a.channel('team'), time: '10am' });
+    const { runAt } = await prisma.job.findFirstOrThrow();
+
+    expect(await bot.runDueJobs(runAt)).toBe(1);
+    expect(a.channel('team').sent).toHaveLength(1);
+    expect(await bot.runDueJobs(runAt)).toBe(0);
+    expect(vi.getMockedSystemTime()).toBeNull();
+    await bot.stop();
+  });
+
+  it('runs every due job, however many there are', async () => {
+    const bot = await startBot();
+    const a = bot.server('Alpha');
+    for (let i = 0; i < 60; i++) await bot.command(a.member(`m${i}`), 'remind set', { when: '1h', about: 'x' });
+    await bot.runDueJobs(new Date(Date.now() + 61 * 60_000));
+    expect(a.channel('general').sent).toHaveLength(60);
+    await bot.stop();
+  });
+
   it('refuses commands and options Discord would never send', async () => {
     const bot = await startBot();
     const ana = bot.server('Alpha').member('ana');
@@ -164,5 +215,15 @@ const mergedPr = {
     merged: true,
     merged_by: { login: 'ana' },
     base: { ref: 'main' },
+  },
+};
+
+const createdIssue = {
+  webhookEvent: 'jira:issue_created',
+  user: { accountId: 'acc-ana', displayName: 'Ana' },
+  issue: {
+    key: 'SD-1',
+    self: 'https://example.atlassian.net/rest/api/2/issue/1',
+    fields: { summary: 'Write tests', project: { key: 'SD' }, issuetype: { name: 'Task' } },
   },
 };
