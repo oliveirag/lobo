@@ -42,6 +42,7 @@ export class JiraApiError extends Error {
 }
 
 const MAX_ISSUES = 500;
+const MAX_PAGES = 50;
 
 async function jiraGet(creds: JiraCreds, path: string, fetchImpl: FetchLike): Promise<unknown> {
   const auth = Buffer.from(`${creds.email}:${creds.token}`).toString('base64');
@@ -78,7 +79,7 @@ const sprints = z.object({
   ),
 });
 const issuePage = z.object({
-  total: z.number().optional(),
+  nextPageToken: z.string().nullish(),
   issues: z.array(
     z.object({
       key: z.string(),
@@ -120,15 +121,12 @@ export async function activeSprint(
   if (!sprint) return null;
 
   const issues: SprintIssue[] = [];
-  for (let startAt = 0; startAt < MAX_ISSUES; ) {
-    const page = issuePage.parse(
-      await jiraGet(
-        creds,
-        `/rest/agile/1.0/sprint/${sprint.id}/issue?fields=summary,status,assignee&maxResults=100&startAt=${startAt}`,
-        fetchImpl,
-      ),
-    );
-    for (const issue of page.issues) {
+  const firstPage = `/rest/software/1.0/sprint/${sprint.id}/issue?fields=summary,status,assignee&maxResults=100`;
+  const seenTokens = new Set<string>();
+  let path = firstPage;
+  while (true) {
+    const page = issuePage.parse(await jiraGet(creds, path, fetchImpl));
+    for (const issue of page.issues.slice(0, MAX_ISSUES - issues.length)) {
       const f = issue.fields;
       issues.push({
         key: issue.key,
@@ -139,8 +137,12 @@ export async function activeSprint(
         assigneeName: f.assignee?.displayName ?? null,
       });
     }
-    startAt += page.issues.length;
-    if (page.issues.length === 0 || startAt >= (page.total ?? 0)) break;
+    const token = page.nextPageToken;
+    if (issues.length >= MAX_ISSUES || !token) break;
+    if (seenTokens.has(token)) throw new Error('Jira repeated a sprint page token');
+    seenTokens.add(token);
+    if (seenTokens.size >= MAX_PAGES) throw new Error(`Jira sent more than ${MAX_PAGES} sprint pages`);
+    path = `${firstPage}&nextPageToken=${encodeURIComponent(token)}`;
   }
 
   return {

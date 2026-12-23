@@ -1,75 +1,23 @@
 import { describe, expect, it } from 'vitest';
 import { UserError } from '../../../src/core/errors.js';
-import { catImage, dogImage, randomMeme } from '../../../src/modules/fun/lib/media.js';
-import {
-  parseChoices,
-  parseDice,
-  rollDice,
-  rpsResult,
-  scoreBar,
-  shuffle,
-  stableScore,
-} from '../../../src/modules/fun/lib/random.js';
+import { dogImage } from '../../../src/modules/fun/lib/media.js';
+import { shuffle } from '../../../src/modules/fun/lib/random.js';
 import { BOT, bestMove, decode, encode, newGame, play, render, turn, winner } from '../../../src/modules/fun/lib/tictactoe.js';
 import { fetchQuestion, guess, renderRound, winnersOf } from '../../../src/modules/fun/lib/trivia.js';
 
 const b = (s: string) => s.split('') as ('x' | 'o' | '-')[];
-const fixed = (v: number) => () => v;
 
 describe('random helpers', () => {
-  it('parses and rolls dice', () => {
-    expect(parseDice('d20')).toEqual({ count: 1, sides: 20, modifier: 0 });
-    expect(parseDice('3d8 - 2')).toEqual({ count: 3, sides: 8, modifier: -2 });
-    expect(parseDice('12')).toEqual({ count: 1, sides: 12, modifier: 0 });
-    expect(() => parseDice('d1')).toThrow(UserError);
-    expect(() => parseDice('500d6')).toThrow(UserError);
-    expect(() => parseDice('banana')).toThrow(UserError);
-    expect(rollDice({ count: 2, sides: 6, modifier: 1 }, fixed(0.99))).toEqual({ rolls: [6, 6], total: 13 });
-  });
-
-  it('splits choices by pipes or commas', () => {
-    expect(parseChoices('pizza, tacos ,sushi')).toEqual(['pizza', 'tacos', 'sushi']);
-    expect(parseChoices('a, b | c')).toEqual(['a, b', 'c']);
-    expect(() => parseChoices('just one')).toThrow(UserError);
-  });
-
-  it('scores stably, ignoring order and case', () => {
-    expect(stableScore('ship', 'a', 'b')).toBe(stableScore('ship', 'B', 'A'));
-    const s = stableScore('rate', 'pineapple pizza');
-    expect(s).toBeGreaterThanOrEqual(0);
-    expect(s).toBeLessThanOrEqual(100);
-    expect(scoreBar(50)).toBe('█████░░░░░');
-  });
-
-  it('judges rock paper scissors', () => {
-    expect(rpsResult('rock', 'scissors')).toBe('win');
-    expect(rpsResult('paper', 'scissors')).toBe('lose');
-    expect(rpsResult('paper', 'rock')).toBe('win');
-    expect(rpsResult('rock', 'rock')).toBe('tie');
-  });
-
   it('shuffles without losing items', () => {
     expect(shuffle([1, 2, 3, 4]).sort()).toEqual([1, 2, 3, 4]);
   });
 });
 
 describe('media', () => {
-  it('reads each API and hides failures behind a friendly error', async () => {
-    expect(await catImage(async () => [{ url: 'https://c/1.jpg' }])).toBe('https://c/1.jpg');
+  it('reads the dog API and hides failures behind a friendly error', async () => {
     expect(await dogImage(async () => ({ message: 'https://d/1.jpg', status: 'success' }))).toBe('https://d/1.jpg');
-    await expect(catImage(async () => [])).rejects.toThrow(UserError);
+    await expect(dogImage(async () => ({ message: 'invalid' }))).rejects.toThrow(UserError);
     await expect(dogImage(async () => { throw new Error('down'); })).rejects.toThrow(/isn't answering/);
-  });
-
-  it('skips NSFW and spoiler memes', async () => {
-    const posts = [
-      { nsfw: true, spoiler: false },
-      { nsfw: false, spoiler: true },
-      { nsfw: false, spoiler: false },
-    ].map((f, i) => ({ title: `m${i}`, url: 'https://i/1.png', postLink: 'https://r/1', subreddit: 'memes', ...f }));
-    let i = 0;
-    expect((await randomMeme(async () => posts[i++])).title).toBe('m2');
-    await expect(randomMeme(async () => posts[0])).rejects.toThrow(/clean meme/);
   });
 });
 

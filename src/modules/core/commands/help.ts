@@ -7,7 +7,7 @@ export default command({
   data: new SlashCommandBuilder()
     .setName('help')
     .setDescription('List commands, or get details on one.')
-    .addStringOption((o) => o.setName('command').setDescription('Command name, like ping')),
+    .addStringOption((o) => o.setName('command').setDescription('Command name, like about')),
   async run({ interaction, registry }) {
     const disabled = interaction.inGuild() ? await getDisabledModules(interaction.guildId) : new Set<string>();
     const embed = buildHelp(registry, disabled, interaction.options.getString('command'));

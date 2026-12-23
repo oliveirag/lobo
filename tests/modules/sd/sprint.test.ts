@@ -57,8 +57,7 @@ describe('findAccountId', () => {
 
 describe('activeSprint', () => {
   const board = { '/rest/agile/1.0/board?': { values: [{ id: 7, type: 'kanban' }, { id: 9, type: 'scrum' }] } };
-  const page = (startAt: number) =>
-    `/rest/agile/1.0/sprint/31/issue?fields=summary,status,assignee&maxResults=100&startAt=${startAt}`;
+  const page = '/rest/software/1.0/sprint/31/issue?fields=summary,status,assignee&maxResults=100';
 
   it('loads the scrum board, its active sprint, and every page of issues', async () => {
     const fetch = fakeFetch({
@@ -66,8 +65,11 @@ describe('activeSprint', () => {
       '/rest/agile/1.0/board/9/sprint': {
         values: [{ id: 31, name: 'Sprint 4', goal: ' Ship login ', endDate: '2026-10-02T21:00:00.000Z' }],
       },
-      [page(0)]: { total: 3, issues: [issue('SD-1', 'done', 'acc-1'), issue('SD-2', 'indeterminate', 'acc-2')] },
-      [page(2)]: { total: 3, issues: [issue('SD-3', 'new', null)] },
+      [page]: {
+        issues: [issue('SD-1', 'done', 'acc-1'), issue('SD-2', 'indeterminate', 'acc-2')],
+        nextPageToken: 'a+b/c=',
+      },
+      [`${page}&nextPageToken=a%2Bb%2Fc%3D`]: { issues: [issue('SD-3', 'new', null)] },
     });
     const sprint = await activeSprint(creds, 'SD', fetch);
     expect(sprint).toMatchObject({ name: 'Sprint 4', goal: 'Ship login', endDate: new Date('2026-10-02T21:00:00Z') });

@@ -2,10 +2,7 @@ node_modules
 dist
 .env
 .git
-legacy
 tests
 docs
 prisma/*.db
 prisma/*.db-journal
-debug_*.html
-scripts
