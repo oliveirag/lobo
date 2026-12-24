@@ -51,6 +51,7 @@ describe('private Jira feeds', () => {
     const reply = await bot.command(mia, 'config dev reconnect', { source: 'jira' });
     expect(reply.ephemeral).toBe(true);
     expect(reply.text).toContain('replace its URL and secret');
+    expect(reply.text).toContain("Leave other servers' webhooks alone");
     const fresh = webhookIn(reply);
     for (const stale of [old, { url: old.url, secret: fresh.secret }, { url: fresh.url, secret: old.secret }]) {
       expect((await bot.jira(stale, created('Old'))).statusCode).toBe(401);
@@ -288,21 +289,14 @@ describe('private Jira feeds', () => {
     expect((await bot.jira(hook, real)).json()).toMatchObject({ stored: 2 });
   });
 
-  it('does not keep other servers waiting while one sends a huge project key', async () => {
+  it('never looks up a key longer than any real project, because a huge one would hold up every server', async () => {
     const hook = await bot.followProject(manager(a), 'APP', a.channel('dev'));
-    const other = await bot.followProject(manager(b), 'APP', b.channel('dev'));
-    // Each of these becomes three characters in upper case, which made the key slow to look up for every change.
-    const key = 'ΐ'.repeat(2_400_000);
-    const changes = Array.from({ length: 10 }, () => ({ field: 'status', fromString: 'To Do', toString: 'Done' }));
-    const huge = { ...updated('Huge', changes), issue: { ...issue('Huge', 'APP'), fields: { ...issue('Huge', 'APP').fields, project: { key } } } };
-
-    const flood = bot.jira(hook, huge);
-    await new Promise((resolve) => setTimeout(resolve, 100));
-    const start = performance.now();
-    expect((await bot.jira(other, created('Fine'))).json()).toMatchObject({ stored: 1 });
-    // It takes a few milliseconds, and took several seconds before.
-    expect(performance.now() - start).toBeLessThan(1_500);
-    expect((await flood).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
+    const [longest, tooLong] = ['P'.repeat(200), 'P'.repeat(201)];
+    for (const key of [longest, tooLong]) {
+      await prisma.devFeed.create({ data: { guildId: a.id, source: 'jira', key, channelId: a.channel('dev').id } });
+    }
+    expect((await bot.jira(hook, created('Looked up', longest))).json()).toMatchObject({ stored: 1 });
+    expect((await bot.jira(hook, created('Skipped', tooLong))).json()).toMatchObject({ stored: 0 });
   });
 
   it('posts a move even next to a change it can’t read', async () => {

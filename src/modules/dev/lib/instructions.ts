@@ -47,7 +47,7 @@ export const INSTRUCTIONS: Record<FeedSource, Instructions> = {
     scope: 'One webhook in Jira covers every project this server follows.',
     added: (key, channel) => `Jira **${key}** posts in ${channel} once this server's webhook in Jira has the filter from step 3:`,
     removed: "Also take it out of the webhook's JQL filter, or turn the webhook off if it was the only project, so Jira stops sending it to me.",
-    replaced: "This is the server's new Jira webhook. Any earlier one from me stopped working, so replace its URL and secret:",
+    replaced: "This is the server's new Jira webhook. If it already had one, that one stopped working, so replace its URL and secret. Leave other servers' webhooks alone:",
     replacedButUnused:
       "This is the server's new Jira webhook. It doesn't follow any projects yet, so run `/config dev add` for each one too:",
     alsoUpdate: 'so the webhook in Jira would need the new ones',
