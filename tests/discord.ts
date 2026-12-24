@@ -307,7 +307,6 @@ export class FakeChannel {
 }
 
 export class FakeServer {
-  readonly id = snowflake();
   readonly ownerId = snowflake();
   readonly channels = { cache: new Collection<string, FakeChannel>() };
   readonly roles = { cache: new Collection<string, FakeRole>() };
@@ -328,6 +327,7 @@ export class FakeServer {
   constructor(
     readonly client: FakeClient,
     readonly name: string,
+    readonly id = snowflake(),
   ) {
     const cache = new Collection<string, FakeMember>();
     this.members = {
@@ -438,6 +438,8 @@ export class BotInteraction {
   private deferredFlags: unknown;
   /** For assertions: the form lobo opened, if any. */
   modal: APIModalInteractionResponseCallbackData | null = null;
+  /** Set this to make Discord refuse lobo's next answer. */
+  refuse: ((payload: Payload) => Error) | null = null;
 
   constructor(
     private readonly kind: 'command' | 'button' | 'modal',
@@ -497,8 +499,14 @@ export class BotInteraction {
   private first(): void {
     if (this.replied || this.deferred) throw apiError(RESTJSONErrorCodes.InteractionHasAlreadyBeenAcknowledged);
   }
-  async reply(payload: Payload): Promise<void> {
+  private accept(payload: Payload): void {
     checkLength(payload);
+    const error = this.refuse?.(payload);
+    this.refuse = null;
+    if (error) throw error;
+  }
+  async reply(payload: Payload): Promise<void> {
+    this.accept(payload);
     this.first();
     this.replied = true;
     this.answers.push(payload);
@@ -509,7 +517,7 @@ export class BotInteraction {
     this.deferredFlags = payload.flags;
   }
   async editReply(payload: Payload): Promise<void> {
-    checkLength(payload);
+    this.accept(payload);
     if (!this.replied && !this.deferred) throw new Error('Edited a reply before sending one');
     this.replied = true;
     this.answers.splice(0, 1, { flags: this.deferredFlags ?? this.answers[0]?.flags, ...payload });

@@ -1,62 +1,12 @@
-import { spawnSync } from 'node:child_process';
-import { copyFileSync, cpSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, symlinkSync, writeFileSync } from 'node:fs';
-import { tmpdir } from 'node:os';
-import { join, resolve } from 'node:path';
-import { DatabaseSync } from 'node:sqlite';
+import type { DatabaseSync } from 'node:sqlite';
 import { afterEach, beforeEach, expect, it } from 'vitest';
+import { Container } from './container.js';
 
-const migration = '20261223231500_module_choices';
-const sql = () => readFileSync(join('prisma/migrations', migration, 'migration.sql'), 'utf8');
-
-// A copy of what the container has, in its own folder with its own database file. Only the bot itself is a stub.
-let dir: string;
-let file: string;
-
+let container: Container;
 beforeEach(() => {
-  dir = mkdtempSync(join(tmpdir(), 'lobo-migration-'));
-  file = join(dir, 'sample.db');
-  mkdirSync(join(dir, 'prisma/migrations'), { recursive: true });
-  mkdirSync(join(dir, 'dist'));
-  copyFileSync('package.json', join(dir, 'package.json'));
-  copyFileSync('prisma/schema.prisma', join(dir, 'prisma/schema.prisma'));
-  symlinkSync(resolve('node_modules'), join(dir, 'node_modules'));
-  writeFileSync(join(dir, 'dist/deploy.js'), '');
-  writeFileSync(join(dir, 'dist/index.js'), "console.log('bot started');");
-  addMigrations((name) => name < migration || name === 'migration_lock.toml');
+  container = new Container('20261223231500_module_choices');
 });
-afterEach(() => rmSync(dir, { recursive: true, force: true }));
-
-function addMigrations(wanted: (name: string) => boolean) {
-  for (const name of readdirSync('prisma/migrations').filter(wanted)) {
-    cpSync(join('prisma/migrations', name), join(dir, 'prisma/migrations', name), { recursive: true });
-  }
-}
-
-function run(command: string, ...args: string[]) {
-  const { status, stdout, stderr } = spawnSync(command, args, {
-    cwd: dir,
-    encoding: 'utf8',
-    env: { ...process.env, DATABASE_URL: `file:${file}` },
-  });
-  return { status, output: stdout + stderr };
-}
-const migrate = () => run('node_modules/.bin/prisma', 'migrate', 'deploy');
-
-/** Starts the container the way the Dockerfile does. */
-function start() {
-  const cmd = /^CMD (\[.*\])$/m.exec(readFileSync('Dockerfile', 'utf8'))![1]!;
-  const [shell, ...args] = JSON.parse(cmd) as [string, ...string[]];
-  return run(shell, ...args);
-}
-
-function withDb<T>(use: (db: DatabaseSync) => T): T {
-  const db = new DatabaseSync(file);
-  try {
-    return use(db);
-  } finally {
-    db.close();
-  }
-}
+afterEach(() => container.remove());
 
 /** Servers named after what they had before the migration. */
 function seed(db: DatabaseSync) {
@@ -134,73 +84,63 @@ function rest(db: DatabaseSync) {
 }
 
 it('keeps each server’s choices, turns on what it uses, and changes nothing else', { timeout: 30_000 }, () => {
-  expect(migrate().status).toBe(0);
-  const before = withDb((db) => {
+  expect(container.migrate().status).toBe(0);
+  const before = container.withDb((db) => {
     seed(db);
     return rest(db);
   });
 
-  addMigrations((name) => name === migration);
-  expect(migrate().status).toBe(0);
-  withDb((db) => {
+  container.update();
+  expect(container.migrate().status).toBe(0);
+  container.withDb((db) => {
     expect(choices(db)).toEqual(EXPECTED);
     expect(rest(db)).toEqual(before);
   });
 });
 
 it('ends up the same wherever an earlier try stopped', { timeout: 30_000 }, () => {
-  expect(migrate().status).toBe(0);
-  withDb(seed);
-  const statements = sql().split(/;\s*$/m).filter((s) => s.trim());
+  expect(container.migrate().status).toBe(0);
+  container.withDb(seed);
+  const { sql, statements } = container;
   expect(statements.length).toBeGreaterThan(5);
 
   for (let done = 0; done <= statements.length; done++) {
-    withDb((db) => {
+    container.withDb((db) => {
       db.exec('DROP TABLE IF EXISTS ModuleChoice');
       for (const statement of statements.slice(0, done)) db.exec(statement);
-      db.exec(sql());
+      db.exec(sql);
       expect(choices(db), `stopped after ${done}`).toEqual(EXPECTED);
     });
   }
 });
 
 it('starts the bot after a migration was cut off, and on every start after that', { timeout: 60_000 }, () => {
-  expect(migrate().status).toBe(0);
-  addMigrations((name) => name === migration);
-  // What Prisma leaves behind when it is killed partway through.
-  withDb((db) => {
-    seed(db);
-    for (const statement of sql().split(/;\s*$/m).slice(0, 3)) db.exec(statement);
-    db.prepare('INSERT INTO _prisma_migrations (id, checksum, migration_name, started_at) VALUES (?, ?, ?, ?)').run(
-      'cut-off',
-      'x',
-      migration,
-      Date.now(),
-    );
-  });
-  expect(migrate().output).toContain('P3009');
+  expect(container.migrate().status).toBe(0);
+  container.update();
+  container.withDb(seed);
+  container.cutOff(3);
+  expect(container.migrate().output).toContain('P3009');
 
   for (let i = 0; i < 2; i++) {
-    const { status, output } = start();
+    const { status, output } = container.start();
     expect(status, output).toBe(0);
     expect(output).toContain('bot started');
-    withDb((db) => expect(choices(db)).toEqual(EXPECTED));
+    container.withDb((db) => expect(choices(db)).toEqual(EXPECTED));
   }
 });
 
 it('starts the bot on a new database', { timeout: 60_000 }, () => {
-  addMigrations((name) => name === migration);
-  const { status, output } = start();
+  container.update();
+  const { status, output } = container.start();
   expect(status, output).toBe(0);
   expect(output).toContain('bot started');
   expect(output).not.toMatch(/error/i);
-  withDb((db) => expect(choices(db)).toEqual([]));
+  container.withDb((db) => expect(choices(db)).toEqual([]));
 });
 
 it('does not start the bot when a migration fails', { timeout: 60_000 }, () => {
-  mkdirSync(join(dir, 'prisma/migrations/20990101000000_broken'));
-  writeFileSync(join(dir, 'prisma/migrations/20990101000000_broken/migration.sql'), 'SELECT * FROM nope;');
-  const { status, output } = start();
+  container.addBrokenMigration();
+  const { status, output } = container.start();
   expect(status).not.toBe(0);
   expect(output).not.toContain('bot started');
 });

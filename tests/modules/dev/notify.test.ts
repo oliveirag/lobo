@@ -1,4 +1,4 @@
-import type { DevEvent } from '@prisma/client';
+import type { FeedEvent } from '@prisma/client';
 import type { Client } from 'discord.js';
 import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { BRAND_COLOR, ERROR_COLOR, SUCCESS_COLOR } from '../../../src/core/embeds.js';
@@ -12,9 +12,10 @@ import { resetDb } from '../../db.js';
 
 let seq = 0;
 
-function storeEvent(extra: Partial<Pick<DevEvent, 'kind' | 'title' | 'url' | 'detail'>> = {}) {
-  return prisma.devEvent.create({
+function storeEvent(extra: Partial<Pick<FeedEvent, 'kind' | 'title' | 'url' | 'detail'>> = {}) {
+  return prisma.feedEvent.create({
     data: {
+      guildId: 'g1',
       deliveryId: `github:test-${seq++}#0`,
       source: 'github',
       kind: 'pr.merged',
@@ -98,7 +99,7 @@ describe('dev.notify', () => {
     const event = await storeEvent();
     const { channel, send } = sendable();
     const { client, fetch } = fakeClient(channel);
-    await notify.run({ eventId: event.id, channelId: 'c1' }, ctx(client));
+    await notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(client));
     expect(fetch).toHaveBeenCalledWith('c1');
     const embed = (send.mock.calls[0]![0] as { embeds: { toJSON(): { title?: string } }[] }).embeds[0]!.toJSON();
     expect(embed.title).toBe('#1 Ship it');
@@ -108,7 +109,7 @@ describe('dev.notify', () => {
     await setFailureRole('g1', 'r1');
     const event = await storeEvent({ kind: 'workflow.failed' });
     const { channel, send } = sendable();
-    await notify.run({ eventId: event.id, channelId: 'c1' }, ctx(fakeClient(channel).client));
+    await notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(fakeClient(channel).client));
     expect(send.mock.calls[0]![0]).toMatchObject({ content: '<@&r1>', allowedMentions: { roles: ['r1'] } });
   });
 
@@ -116,19 +117,26 @@ describe('dev.notify', () => {
     await setFailureRole('g1', 'r1');
     const merged = await storeEvent();
     const first = sendable();
-    await notify.run({ eventId: merged.id, channelId: 'c1' }, ctx(fakeClient(first.channel).client));
+    await notify.run({ feedEventId: merged.id, channelId: 'c1' }, ctx(fakeClient(first.channel).client));
     expect(first.send.mock.calls[0]![0]).not.toHaveProperty('content');
 
     await setFailureRole('g1', null);
     const failed = await storeEvent({ kind: 'workflow.failed' });
     const second = sendable();
-    await notify.run({ eventId: failed.id, channelId: 'c1' }, ctx(fakeClient(second.channel).client));
+    await notify.run({ feedEventId: failed.id, channelId: 'c1' }, ctx(fakeClient(second.channel).client));
     expect(second.send.mock.calls[0]![0]).not.toHaveProperty('content');
   });
 
   it('does nothing when the event row is gone', async () => {
     const { client, fetch } = fakeClient(sendable().channel);
-    await notify.run({ eventId: 999, channelId: 'c1' }, ctx(client));
+    await notify.run({ feedEventId: 999, channelId: 'c1' }, ctx(client));
+    expect(fetch).not.toHaveBeenCalled();
+  });
+
+  it('never posts another server’s event', async () => {
+    const event = await storeEvent();
+    const { client, fetch } = fakeClient(sendable().channel);
+    for (const guildId of ['g2', null]) await notify.run({ feedEventId: event.id, channelId: 'c1' }, { id: 1, guildId, client });
     expect(fetch).not.toHaveBeenCalled();
   });
 
@@ -137,7 +145,7 @@ describe('dev.notify', () => {
     const event = await storeEvent();
     await addFeed('g1', 'github', 'o/r', 'c1');
     await addFeed('g1', 'jira', 'SD', 'c1');
-    await notify.run({ eventId: event.id, channelId: 'c1' }, ctx(fakeClient(null, apiError(10003)).client));
+    await notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(fakeClient(null, apiError(10003)).client));
     expect(await prisma.devFeed.count()).toBe(0);
     warn.mockRestore();
   });
@@ -146,7 +154,7 @@ describe('dev.notify', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     const event = await storeEvent();
     await addFeed('g1', 'github', 'o/r', 'c1');
-    await notify.run({ eventId: event.id, channelId: 'c1' }, ctx(fakeClient(null).client));
+    await notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(fakeClient(null).client));
     expect(await prisma.devFeed.count()).toBe(1);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
@@ -156,7 +164,7 @@ describe('dev.notify', () => {
     const warn = vi.spyOn(log, 'warn').mockImplementation(() => {});
     const event = await storeEvent();
     await addFeed('g1', 'github', 'o/r', 'c1');
-    await notify.run({ eventId: event.id, channelId: 'c1' }, ctx(fakeClient({ isSendable: () => false }).client));
+    await notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(fakeClient({ isSendable: () => false }).client));
     expect(await prisma.devFeed.count()).toBe(0);
     warn.mockRestore();
   });
@@ -170,7 +178,7 @@ describe('dev.notify', () => {
         throw apiError(50013);
       }),
     );
-    await expect(notify.run({ eventId: event.id, channelId: 'c1' }, ctx(fakeClient(channel).client))).resolves.toBeUndefined();
+    await expect(notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(fakeClient(channel).client))).resolves.toBeUndefined();
     expect(await prisma.devFeed.count()).toBe(1);
     expect(warn).toHaveBeenCalled();
     warn.mockRestore();
@@ -183,7 +191,7 @@ describe('dev.notify', () => {
         throw new Error('gateway hiccup');
       }),
     );
-    await expect(notify.run({ eventId: event.id, channelId: 'c1' }, ctx(fakeClient(channel).client))).rejects.toThrow(
+    await expect(notify.run({ feedEventId: event.id, channelId: 'c1' }, ctx(fakeClient(channel).client))).rejects.toThrow(
       'gateway hiccup',
     );
   });

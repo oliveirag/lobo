@@ -79,8 +79,8 @@ export async function projectSnapshot(
 
   const repoKeys = [...keys.github, ...keys.jira];
   if (repoKeys.length > 0) {
-    const events = await prisma.devEvent.findMany({
-      where: { key: { in: repoKeys } },
+    const events = await prisma.feedEvent.findMany({
+      where: { guildId, key: { in: repoKeys } },
       orderBy: { createdAt: 'desc' },
       take: 10,
     });

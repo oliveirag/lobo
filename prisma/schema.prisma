@@ -56,7 +56,52 @@ model DevFeed {
   @@index([source, key])
 }
 
-// Every normalized webhook event, notified or not. Team tools read these later.
+// A server's own webhook for one source. Every repo it follows there uses this same webhook.
+model FeedConnection {
+  guildId     String
+  // github | jira
+  source      String
+  // SHA-256 of the address, to find the connection a request belongs to.
+  addressHash String   @unique
+  // The address and the signing secret, encrypted. See core/secrets.ts.
+  webhook     String
+  createdAt   DateTime @default(now())
+  updatedAt   DateTime @updatedAt
+
+  @@id([guildId, source])
+}
+
+// Every normalized webhook event a server received for a repo or project it follows, notified or not.
+// Team tools read these later.
+model FeedEvent {
+  id         Int      @id @default(autoincrement())
+  guildId    String
+  // "<source>:<delivery id>#<index>", unique per server so redeliveries are ignored.
+  deliveryId String
+  // SHA-256 of the request body. GitHub doesn't sign its delivery id, so this catches a repeat sent under a new one.
+  bodyHash   String?
+  source     String
+  kind       String
+  key        String
+  // GitHub login or Jira accountId of whoever triggered it.
+  actor      String?
+  actorName  String?
+  title      String
+  url        String?
+  detail     String?
+  // Commit count for pushes.
+  count      Int?
+  // "<workflow>@<branch>" for workflow runs, used to spot "back to green".
+  stream     String?
+  createdAt  DateTime @default(now())
+
+  @@unique([guildId, deliveryId])
+  @@index([guildId, bodyHash])
+  @@index([guildId, createdAt])
+  @@index([guildId, source, key, stream])
+}
+
+// Replaced by FeedEvent. Kept as it was so the version before that change can still run.
 model DevEvent {
   id         Int      @id @default(autoincrement())
   // "<source>:<delivery id>#<index>", unique so redeliveries are ignored.

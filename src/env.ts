@@ -8,7 +8,8 @@ const schema = z.object({
   PORT: z.coerce.number().int().positive().default(3000),
   ENABLED_MODULES: z.string().optional(),
   OWNER_IDS: z.string().default(''),
-  GITHUB_WEBHOOK_SECRET: z.string().optional(),
+  ENCRYPTION_KEY: z.string().optional(),
+  PUBLIC_URL: z.string().optional(),
   JIRA_WEBHOOK_SECRET: z.string().optional(),
   JIRA_BASE_URL: z.string().optional(),
   JIRA_EMAIL: z.string().optional(),
@@ -27,7 +28,10 @@ export interface Env {
   enabledModules: string[] | null;
   ownerIds: string[];
   isProduction: boolean;
-  githubWebhookSecret?: string;
+  /** Encrypts the secrets lobo saves. Unset or malformed means servers can't connect anything new. */
+  encryptionKey?: Buffer;
+  /** Where the internet reaches lobo, like "https://lobo.example". */
+  publicUrl?: string;
   jiraWebhookSecret?: string;
   /** Read-only Jira REST access for /sprint and /team link. All three or none. */
   jira?: { baseUrl: string; email: string; token: string };
@@ -58,6 +62,25 @@ function jiraAccess(baseUrl?: string, email?: string, token?: string): Env['jira
   // Keep only the site: "https://x.atlassian.net/jira/your-work" becomes "https://x.atlassian.net".
   const site = /^https?:\/\/[^/]+/i.exec(b)?.[0] ?? b.replace(/\/+$/, '');
   return { baseUrl: site, email: e, token: t };
+}
+
+/** 32 bytes as 64 hex characters, from `openssl rand -hex 32`. */
+function encryptionKey(value: string | undefined): Buffer | undefined {
+  const key = clean(value);
+  return /^[0-9a-f]{64}$/i.test(key) ? Buffer.from(key, 'hex') : undefined;
+}
+
+/** Railway shows its domains without "https://", so that part is optional. Webhooks need https. */
+function publicUrl(value: string | undefined): string | undefined {
+  const address = clean(value);
+  if (!address) return undefined;
+  try {
+    const url = new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}`);
+    // Letters, digits, dots and dashes only, so an unfilled "${{...}}" placeholder doesn't pass for a domain.
+    return url.protocol === 'https:' && /^[a-z0-9.-]+$/.test(url.hostname) ? url.origin : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 let cached: Env | undefined;
@@ -91,7 +114,8 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
     enabledModules: enabled.length > 0 ? enabled : null,
     ownerIds: csv(e.OWNER_IDS),
     isProduction: e.NODE_ENV === 'production',
-    githubWebhookSecret: e.GITHUB_WEBHOOK_SECRET || undefined,
+    encryptionKey: encryptionKey(e.ENCRYPTION_KEY),
+    publicUrl: publicUrl(e.PUBLIC_URL),
     jiraWebhookSecret: e.JIRA_WEBHOOK_SECRET || undefined,
     jira: jiraAccess(e.JIRA_BASE_URL, e.JIRA_EMAIL, e.JIRA_API_TOKEN),
     gemini: parseGemini({ GEMINI_API_KEY: e.GEMINI_API_KEY, GEMINI_MODEL: e.GEMINI_MODEL }),

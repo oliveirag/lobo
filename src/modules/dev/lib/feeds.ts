@@ -33,6 +33,18 @@ export function normalizeTarget(source: FeedSource, raw: string): string {
   return key;
 }
 
+/** The feed this server already has for a repo or project. */
+export function findFeed(guildId: string, source: FeedSource, target: string): Promise<DevFeed | null> {
+  const key = normalizeTarget(source, target);
+  return prisma.devFeed.findUnique({ where: { guildId_source_key: { guildId, source, key } } });
+}
+
+export async function requireRoomForFeed(guildId: string): Promise<void> {
+  if ((await prisma.devFeed.count({ where: { guildId } })) >= MAX_FEEDS_PER_GUILD) {
+    throw new UserError(`This server already has ${MAX_FEEDS_PER_GUILD} feeds. Remove one first.`);
+  }
+}
+
 export async function addFeed(
   guildId: string,
   source: FeedSource,
@@ -40,11 +52,9 @@ export async function addFeed(
   channelId: string,
 ): Promise<{ key: string; moved: boolean }> {
   const key = normalizeTarget(source, target);
+  const existing = await findFeed(guildId, source, target);
+  if (!existing) await requireRoomForFeed(guildId);
   const where = { guildId_source_key: { guildId, source, key } };
-  const existing = await prisma.devFeed.findUnique({ where });
-  if (!existing && (await prisma.devFeed.count({ where: { guildId } })) >= MAX_FEEDS_PER_GUILD) {
-    throw new UserError(`This server already has ${MAX_FEEDS_PER_GUILD} feeds. Remove one first.`);
-  }
   await prisma.devFeed.upsert({ where, create: { guildId, source, key, channelId }, update: { channelId } });
   return { key, moved: existing !== null && existing.channelId !== channelId };
 }
@@ -60,8 +70,9 @@ export function listFeeds(guildId: string): Promise<DevFeed[]> {
   return prisma.devFeed.findMany({ where: { guildId }, orderBy: [{ source: 'asc' }, { key: 'asc' }] });
 }
 
-export function feedTargets(source: FeedSource, key: string): Promise<{ guildId: string; channelId: string }[]> {
-  return prisma.devFeed.findMany({ where: { source, key }, select: { guildId: true, channelId: true } });
+/** Who follows a repo or project and where they want it. Pass `guildId` to ask about one server. */
+export function feedTargets(source: FeedSource, key: string, guildId?: string): Promise<{ guildId: string; channelId: string }[]> {
+  return prisma.devFeed.findMany({ where: { source, key, guildId }, select: { guildId: true, channelId: true } });
 }
 
 export async function removeFeedsForChannel(channelId: string): Promise<number> {

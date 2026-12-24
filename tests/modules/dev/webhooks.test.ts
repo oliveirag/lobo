@@ -1,30 +1,34 @@
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setModuleEnabled } from '../../../src/core/guildConfig.js';
 import { buildServer } from '../../../src/core/http.js';
 import { prisma } from '../../../src/db.js';
+import type { Env } from '../../../src/env.js';
+import { connect, type Webhook } from '../../../src/modules/dev/lib/connections.js';
 import { addFeed } from '../../../src/modules/dev/lib/feeds.js';
 import { signBody } from '../../../src/modules/dev/lib/signature.js';
+import { metered } from '../../../src/modules/dev/lib/webhook.js';
 import githubRoutes from '../../../src/modules/dev/routes/github.js';
 import jiraRoutes from '../../../src/modules/dev/routes/jira.js';
 import { resetDb } from '../../db.js';
 import { silentLog, testEnv } from '../../helpers.js';
 
-const GH = 'gh-secret';
 const JIRA = 'jira-secret';
+const env = testEnv({ jiraWebhookSecret: JIRA, encryptionKey: Buffer.alloc(32, 'test key'), publicUrl: 'https://lobo.test' });
 
-function makeApp(
-  secrets: { githubWebhookSecret?: string; jiraWebhookSecret?: string } = { githubWebhookSecret: GH, jiraWebhookSecret: JIRA },
-) {
-  return buildServer({ routes: [githubRoutes, jiraRoutes], deps: { env: testEnv(secrets), log: silentLog() } });
-}
+const makeApp = (overrides: Partial<Env> = {}) =>
+  buildServer({ routes: [githubRoutes, jiraRoutes], deps: { env: { ...env, ...overrides }, log: silentLog() } });
 
 let app = makeApp();
+/** g1's own GitHub webhook. */
+let hook: Webhook;
+const path = () => new URL(hook.url).pathname;
 
-function github(event: string, delivery: string, payload: unknown, secret = GH) {
+function github(event: string, delivery: string, payload: unknown, secret = hook.secret) {
   const body = JSON.stringify(payload);
   return app.inject({
     method: 'POST',
-    url: '/webhooks/github',
+    url: path(),
     payload: body,
     headers: {
       'content-type': 'application/json',
@@ -67,27 +71,35 @@ describe('dev webhooks', () => {
   beforeEach(async () => {
     await resetDb();
     await setModuleEnabled('g1', 'dev', true);
+    hook = await connect(env, 'g1', 'github');
     app = makeApp();
   });
   afterEach(async () => {
     await app.close();
   });
 
-  it('stores an event and queues one notify job per subscribed guild with dev on', async () => {
+  it('stores an event and queues its post for the server the webhook belongs to', async () => {
     await addFeed('g1', 'github', 'o/r', 'c1');
     await addFeed('g2', 'github', 'o/r', 'c2');
-    await setModuleEnabled('g2', 'dev', false);
+    await setModuleEnabled('g2', 'dev', true);
 
     const res = await github('pull_request', 'd1', mergedPr);
 
     expect(res.statusCode).toBe(202);
     expect(res.json()).toEqual({ duplicate: false, stored: 1, queued: 1 });
-    const event = await prisma.devEvent.findFirstOrThrow();
-    expect(event).toMatchObject({ deliveryId: 'github:d1#0', kind: 'pr.merged', key: 'o/r', actor: 'gui' });
+    const [event, ...others] = await prisma.feedEvent.findMany();
+    expect(others).toEqual([]);
+    expect(event).toMatchObject({ guildId: 'g1', deliveryId: 'github:d1#0', kind: 'pr.merged', key: 'o/r', actor: 'gui' });
     const jobs = await prisma.job.findMany();
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ type: 'dev.notify', guildId: 'g1' });
-    expect(JSON.parse(jobs[0]!.payload)).toEqual({ eventId: event.id, channelId: 'c1' });
+    expect(JSON.parse(jobs[0]!.payload)).toEqual({ feedEventId: event!.id, channelId: 'c1' });
+  });
+
+  it('stores events but posts nothing while the server has feeds off', async () => {
+    await addFeed('g1', 'github', 'o/r', 'c1');
+    await setModuleEnabled('g1', 'dev', false);
+    expect((await github('pull_request', 'd1', mergedPr)).json()).toEqual({ duplicate: false, stored: 1, queued: 0 });
   });
 
   it('dedupes a redelivered webhook', async () => {
@@ -96,7 +108,7 @@ describe('dev webhooks', () => {
     const again = await github('pull_request', 'd1', mergedPr);
     expect(again.statusCode).toBe(200);
     expect(again.json()).toMatchObject({ duplicate: true });
-    expect(await prisma.devEvent.count()).toBe(1);
+    expect(await prisma.feedEvent.count()).toBe(1);
     expect(await prisma.job.count()).toBe(1);
   });
 
@@ -118,32 +130,32 @@ describe('dev webhooks', () => {
     const star = await github('star', 's1', { action: 'created' });
     expect(star.statusCode).toBe(202);
     expect(star.json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
-    expect(await prisma.devEvent.count()).toBe(0);
+    expect(await prisma.feedEvent.count()).toBe(0);
   });
 
   it('rejects a bad signature', async () => {
     const res = await github('pull_request', 'd1', mergedPr, 'wrong');
     expect(res.statusCode).toBe(401);
-    expect(await prisma.devEvent.count()).toBe(0);
+    expect(await prisma.feedEvent.count()).toBe(0);
   });
 
-  it('answers 503 when the secret is unset', async () => {
+  it('answers 503 for Jira when its secret is unset', async () => {
     await app.close();
-    app = makeApp({ jiraWebhookSecret: JIRA });
-    expect((await github('pull_request', 'd1', mergedPr)).statusCode).toBe(503);
+    app = makeApp({ jiraWebhookSecret: undefined });
+    expect((await jira('w1', {})).statusCode).toBe(503);
   });
 
   it('rejects non-JSON bodies', async () => {
     const body = 'payload=%7B%7D';
     const res = await app.inject({
       method: 'POST',
-      url: '/webhooks/github',
+      url: path(),
       payload: body,
       headers: {
         'content-type': 'application/x-www-form-urlencoded',
         'x-github-event': 'push',
         'x-github-delivery': 'f1',
-        'x-hub-signature-256': signBody(GH, body),
+        'x-hub-signature-256': signBody(hook.secret, body),
       },
     });
     expect(res.statusCode).toBe(415);
@@ -153,22 +165,22 @@ describe('dev webhooks', () => {
     const body = '{not json';
     const bad = await app.inject({
       method: 'POST',
-      url: '/webhooks/github',
+      url: path(),
       payload: body,
       headers: {
         'content-type': 'application/json',
         'x-github-event': 'push',
         'x-github-delivery': 'j1',
-        'x-hub-signature-256': signBody(GH, body),
+        'x-hub-signature-256': signBody(hook.secret, body),
       },
     });
     expect(bad.statusCode).toBe(400);
 
     const noDelivery = await app.inject({
       method: 'POST',
-      url: '/webhooks/github',
+      url: path(),
       payload: '{}',
-      headers: { 'content-type': 'application/json', 'x-github-event': 'push', 'x-hub-signature-256': signBody(GH, '{}') },
+      headers: { 'content-type': 'application/json', 'x-github-event': 'push', 'x-hub-signature-256': signBody(hook.secret, '{}') },
     });
     expect(noDelivery.statusCode).toBe(400);
   });
@@ -180,7 +192,7 @@ describe('dev webhooks', () => {
       repository: { full_name: 'o/r' },
       workflow_run: { name: 'CI', head_branch: branch, conclusion, html_url: `https://github.com/o/r/actions/runs/${n}`, run_number: n },
     });
-    const kinds = async () => (await prisma.devEvent.findMany({ orderBy: { id: 'asc' } })).map((e) => e.kind);
+    const kinds = async () => (await prisma.feedEvent.findMany({ orderBy: { id: 'asc' } })).map((e) => e.kind);
 
     expect((await github('workflow_run', 'w1', run('success', 1))).json()).toMatchObject({ queued: 0 });
     expect((await github('workflow_run', 'w2', run('failure', 2))).json()).toMatchObject({ queued: 1 });
@@ -194,7 +206,7 @@ describe('dev webhooks', () => {
       'workflow.fixed',
       'workflow.succeeded',
     ]);
-    const fixed = await prisma.devEvent.findFirstOrThrow({ where: { kind: 'workflow.fixed' } });
+    const fixed = await prisma.feedEvent.findFirstOrThrow({ where: { kind: 'workflow.fixed' } });
     expect(fixed.title).toBe('CI #4 is passing again');
   });
 
@@ -220,10 +232,40 @@ describe('dev webhooks', () => {
       },
     });
     expect(res.json()).toEqual({ duplicate: false, stored: 2, queued: 2 });
-    const kinds = (await prisma.devEvent.findMany({ orderBy: { id: 'asc' } })).map((e) => [e.deliveryId, e.kind]);
+    const kinds = (await prisma.feedEvent.findMany({ orderBy: { id: 'asc' } })).map((e) => [e.deliveryId, e.kind]);
     expect(kinds).toEqual([
       ['jira:w1#0', 'issue.done'],
       ['jira:w1#1', 'issue.assigned'],
     ]);
+  });
+
+  it('stores a Jira event once for each server that follows the project', async () => {
+    const issue = {
+      webhookEvent: 'jira:issue_created',
+      issue: { key: 'SD-1', self: 'https://team.atlassian.net/1', fields: { summary: 'x', project: { key: 'SD' } } },
+    };
+    expect((await jira('w0', issue)).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
+    await addFeed('g1', 'jira', 'SD', 'c1');
+    expect((await jira('w1', issue)).json()).toEqual({ duplicate: false, stored: 1, queued: 1 });
+
+    // g2 starts following, so sending it again reaches only g2.
+    await addFeed('g2', 'jira', 'SD', 'c2');
+    await setModuleEnabled('g2', 'dev', true);
+    expect((await jira('w1', issue)).json()).toEqual({ duplicate: false, stored: 1, queued: 1 });
+    expect((await jira('w1', issue)).json()).toMatchObject({ duplicate: true });
+    const stored = await prisma.feedEvent.findMany({ orderBy: { id: 'asc' } });
+    expect(stored.map((e) => [e.guildId, e.deliveryId])).toEqual([
+      ['g1', 'jira:w1#0'],
+      ['g2', 'jira:w1#0'],
+    ]);
+  });
+});
+
+describe('metered', () => {
+  it('ends quietly when the limit runs out and nobody listens to the body anymore', async () => {
+    const body = metered(Readable.from([Buffer.from('x')]), () => false, new Error('Too many requests'));
+    // An unhandled stream error crashes the bot. Here it would also keep this from closing.
+    await new Promise((resolve) => body.on('close', resolve).resume());
+    expect(body.errored).toEqual(new Error('Too many requests'));
   });
 });

@@ -16,15 +16,16 @@ const now = new Date('2026-09-23T15:00:00Z');
 const daysAgo = (d: number) => new Date(now.getTime() - d * DAY);
 
 let seq = 0;
-function devEvent(
+function storeEvent(
   source: 'github' | 'jira',
   key: string,
   kind: string,
   actor: string,
-  extra: { count?: number; at?: Date } = {},
+  extra: { count?: number; at?: Date; guildId?: string } = {},
 ) {
-  return prisma.devEvent.create({
+  return prisma.feedEvent.create({
     data: {
+      guildId: extra.guildId ?? 'g1',
       deliveryId: `${source}:t${seq++}#0`,
       source,
       kind,
@@ -47,19 +48,20 @@ async function seedTeam() {
 }
 
 async function seedEvents() {
-  await devEvent('github', 'sducf/zaklang', 'push.default', 'Gui', { count: 3 });
-  await devEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 2 });
-  await devEvent('github', 'sducf/zaklang', 'pr.opened', 'gui');
-  await devEvent('github', 'sducf/zaklang', 'pr.merged', 'gui');
-  await devEvent('github', 'sducf/zaklang', 'pr.approved', 'ana');
-  await devEvent('github', 'sducf/zaklang', 'pr.changes_requested', 'ana');
-  await devEvent('github', 'sducf/zaklang', 'workflow.failed', 'gui');
-  await devEvent('github', 'sducf/zaklang', 'push', 'bob', { count: 4 });
-  await devEvent('jira', 'SD', 'issue.done', 'acc-1');
-  await devEvent('jira', 'SD', 'issue.transitioned', 'acc-1');
-  // Not counted: another repo, and too long ago.
-  await devEvent('github', 'someone/else', 'push', 'gui', { count: 10 });
-  await devEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 10, at: daysAgo(30) });
+  await storeEvent('github', 'sducf/zaklang', 'push.default', 'Gui', { count: 3 });
+  await storeEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 2 });
+  await storeEvent('github', 'sducf/zaklang', 'pr.opened', 'gui');
+  await storeEvent('github', 'sducf/zaklang', 'pr.merged', 'gui');
+  await storeEvent('github', 'sducf/zaklang', 'pr.approved', 'ana');
+  await storeEvent('github', 'sducf/zaklang', 'pr.changes_requested', 'ana');
+  await storeEvent('github', 'sducf/zaklang', 'workflow.failed', 'gui');
+  await storeEvent('github', 'sducf/zaklang', 'push', 'bob', { count: 4 });
+  await storeEvent('jira', 'SD', 'issue.done', 'acc-1');
+  await storeEvent('jira', 'SD', 'issue.transitioned', 'acc-1');
+  // Not counted: another server's, another repo, and too long ago.
+  await storeEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 10, guildId: 'g2' });
+  await storeEvent('github', 'someone/else', 'push', 'gui', { count: 10 });
+  await storeEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 10, at: daysAgo(30) });
 }
 
 async function seedStandups() {
@@ -99,7 +101,7 @@ describe('activity', () => {
 
   it('is empty when the server follows no repos', async () => {
     await linkMember('g1', 'u1', { githubLogin: 'gui' });
-    await devEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 3 });
+    await storeEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 3 });
     const act = await activity('g1', await listMembers('g1'), daysAgo(14), now);
     expect(act.totals.commits).toBe(0);
   });

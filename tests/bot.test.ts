@@ -53,9 +53,9 @@ describe('two servers sharing one bot', () => {
   it('posts a feed only in the server that connected it', async () => {
     for (const server of [a, b]) await bot.turnOn(server, 'dev');
     const [dev, other] = [a.channel('dev'), b.channel('dev')];
-    await bot.command(manager(a), 'config dev add', { source: 'github', target: 'o/r', channel: dev });
+    const hook = await bot.followRepo(manager(a), 'o/r', dev);
 
-    const res = await bot.github('pull_request', mergedPr);
+    const res = await bot.github(hook, 'pull_request', mergedPr);
     expect(res.statusCode).toBe(202);
     expect(dev.sent).toEqual([]);
 
@@ -75,7 +75,10 @@ describe('two servers sharing one bot', () => {
   });
 
   it('rejects a webhook with a bad signature', async () => {
-    expect((await bot.github('pull_request', mergedPr, { secret: 'wrong' })).statusCode).toBe(401);
+    await bot.turnOn(a, 'dev');
+    const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    expect((await bot.github({ ...hook, secret: 'wrong' }, 'pull_request', mergedPr)).statusCode).toBe(401);
+    expect((await bot.jira(createdIssue, { secret: 'wrong' })).statusCode).toBe(401);
   });
 
   it('greets and says goodbye only in the server someone joins or leaves', async () => {
@@ -111,11 +114,9 @@ describe('two servers sharing one bot', () => {
   it('can only post in the servers it is still in', async () => {
     for (const server of [a, b]) await bot.turnOn(server, 'dev');
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
-    for (const [server, channel] of [[a, devA], [b, devB]] as const) {
-      await bot.command(manager(server), 'config dev add', { source: 'github', target: 'o/r', channel });
-    }
+    const hooks = [await bot.followRepo(manager(a), 'o/r', devA), await bot.followRepo(manager(b), 'o/r', devB)];
     await bot.removedFrom(a);
-    await bot.github('pull_request', mergedPr);
+    for (const hook of hooks) await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
     expect(devA.sent).toEqual([]);
     expect(devB.sent).toHaveLength(1);
@@ -124,10 +125,10 @@ describe('two servers sharing one bot', () => {
   it('reaches a server again once lobo is added back', async () => {
     await bot.turnOn(a, 'dev');
     const dev = a.channel('dev');
-    await bot.command(manager(a), 'config dev add', { source: 'github', target: 'o/r', channel: dev });
+    const hook = await bot.followRepo(manager(a), 'o/r', dev);
     await bot.removedFrom(a);
     await bot.addedTo(a);
-    await bot.github('pull_request', mergedPr);
+    await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
     expect(dev.sent).toHaveLength(1);
   });
@@ -158,13 +159,9 @@ describe('the test bot itself', () => {
     const a = bot.server('Alpha');
     await bot.turnOn(a, 'dev');
     const dev = a.channel('dev');
-    await bot.command(a.member('mia', { permissions: PermissionFlagsBits.ManageGuild }), 'config dev add', {
-      source: 'github',
-      target: 'o/r',
-      channel: dev,
-    });
+    const hook = await bot.followRepo(a.member('mia', { permissions: PermissionFlagsBits.ManageGuild }), 'o/r', dev);
     dev.failWith = new Error('Discord is down');
-    await bot.github('pull_request', mergedPr);
+    await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
     await expect(bot.stop()).rejects.toThrow(/Discord is down/);
   });
@@ -214,9 +211,9 @@ describe('the test bot itself', () => {
     const a = bot.server('Alpha');
     await bot.turnOn(a, 'dev');
     const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
-    await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r', channel: a.channel('dev') });
+    const hook = await bot.followRepo(mia, 'o/r', a.channel('dev'));
     a.channels.cache.delete(a.channel('dev').id);
-    await bot.github('pull_request', mergedPr);
+    await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
     // lobo drops the feed only when Discord says the channel is gone.
     expect((await bot.command(mia, 'config dev list')).text).toContain('No feeds yet');

@@ -70,8 +70,9 @@ export async function activity(guildId: string, members: SdMember[], since: Date
   const result: Activity = { totals: emptyStats(), byMember: new Map(members.map((m) => [m.userId, emptyStats()])) };
   if (keys.github.length === 0 && keys.jira.length === 0) return result;
 
-  const events = await prisma.devEvent.findMany({
+  const events = await prisma.feedEvent.findMany({
     where: {
+      guildId,
       createdAt: { gte: since, lt: until },
       OR: [
         { source: 'github', key: { in: keys.github } },

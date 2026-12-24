@@ -82,6 +82,8 @@ const pushEvent = z.object({
 });
 
 const PUSH_COMMITS_SHOWN = 5;
+/** The most commits GitHub puts in one push. */
+const MAX_PUSH_COMMITS = 2_048;
 
 type PushCommit = z.infer<typeof pushEvent>['commits'][number];
 
@@ -210,6 +212,9 @@ export function normalizeGithub(name: string, payload: unknown): NormalizedEvent
       ];
     }
     case 'push': {
+      // Checked first, because reading each one is slow.
+      const sent = (payload as { commits?: unknown } | null)?.commits;
+      if (Array.isArray(sent) && sent.length > MAX_PUSH_COMMITS) return [];
       const parsed = pushEvent.safeParse(payload);
       if (!parsed.success) return [];
       const { ref, deleted, compare, repository: repo, sender, commits } = parsed.data;
