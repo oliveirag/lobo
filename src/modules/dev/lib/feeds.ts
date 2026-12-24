@@ -8,7 +8,8 @@ export const SOURCE_LABEL: Record<FeedSource, string> = { github: 'GitHub', jira
 export const MAX_FEEDS_PER_GUILD = 25;
 
 const GITHUB_REPO = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
-const JIRA_PROJECT = /^[A-Z][A-Z0-9_]+$/;
+/** Real keys are around 10 characters. The limit keeps a full list of them within one Discord message. */
+const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,99}$/;
 
 /** Pulls "owner/repo" out of whatever got pasted: a URL, an SSH remote, Discord's <link>, or plain text. */
 function githubRepo(raw: string): string {

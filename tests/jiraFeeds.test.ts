@@ -69,6 +69,8 @@ describe('private Jira feeds', () => {
     const hook = await bot.followProject(mia, 'APP', dev);
     const second = await bot.command(mia, 'config dev add', { source: 'jira', target: 'web', channel: web });
     expect(webhookIn(second)).toEqual(hook);
+    // The webhook is already in Jira, so the filter is what's missing.
+    expect(second.text).toContain(`Jira **WEB** posts in <#${web.id}> once this server's webhook in Jira has the filter from step 3`);
     expect(second.text).toContain('project in ("APP", "WEB")');
 
     expect((await bot.jira(hook, created('Third', 'OPS'))).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
@@ -86,11 +88,26 @@ describe('private Jira feeds', () => {
     expect((await bot.command(mia, 'config dev list')).text).toContain(`Jira **APP** → <#${dev.id}>`);
     expect((await bot.command(manager(b), 'config dev list')).text).not.toContain('APP');
 
+    const other = await bot.followProject(manager(b), 'APP', b.channel('dev'));
     await bot.command(mia, 'config dev remove', { source: 'jira', target: 'APP' });
     expect((await bot.command(mia, 'config dev list')).text).not.toContain('APP');
     expect((await bot.jira(hook, created('Gone'))).json()).toMatchObject({ stored: 0 });
+    expect((await bot.jira(other, created('Still here'))).json()).toMatchObject({ stored: 1 });
     await bot.runDueJobs();
     expect(dev.sent).toEqual([]);
+    expect(b.channel('dev').sent.map((m) => m.text)).toEqual([expect.stringContaining('Still here')]);
+  });
+
+  it('can still show a new secret with as many and as long project keys as it accepts', async () => {
+    const [mia, dev] = [manager(a), a.channel('dev')];
+    const key = (i: number, length: number) => `P${i}`.padEnd(length, 'X');
+    const tooLong = await bot.command(mia, 'config dev add', { source: 'jira', target: key(0, 101), channel: dev });
+    expect(tooLong.text).toMatch(/Jira project key/);
+    for (let i = 0; i < 25; i++) await bot.followProject(mia, key(i, 100), dev);
+    const reply = await bot.command(mia, 'config dev reconnect', { source: 'jira' });
+    expect(webhookIn(reply).secret).toBeTruthy();
+    expect(reply.text).toContain(key(24, 100));
+    expect((await bot.command(mia, 'config dev list')).text).toContain(key(24, 100));
   });
 
   it('shows the address, secret and steps only to the manager who ran the command', async () => {
@@ -123,6 +140,7 @@ describe('private Jira feeds', () => {
   it('says what is still missing when it reconnects a server without projects', async () => {
     const reply = await bot.command(manager(a), 'config dev reconnect', { source: 'jira' });
     expect(reply.text).toContain('/config dev add');
+    expect(reply.text).toContain('for example `project in ("APP")`');
     expect(webhookIn(reply).url).toContain('/webhooks/jira/');
   });
 

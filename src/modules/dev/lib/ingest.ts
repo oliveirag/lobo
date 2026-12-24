@@ -81,8 +81,8 @@ function trimmed(e: NormalizedEvent): NormalizedEvent {
   };
 }
 
-/** The events its server follows. */
-async function followed({ id, guildId }: Delivery, events: NormalizedEvent[]): Promise<Incoming[]> {
+/** What to store for its server, which is only what that server follows. */
+async function incomingFor({ id, guildId }: Delivery, events: NormalizedEvent[]): Promise<Incoming[]> {
   const incoming: Incoming[] = [];
   for (const [i, e] of events.map(trimmed).entries()) {
     const channelId = await feedChannel(guildId, e.source, e.key);
@@ -103,7 +103,7 @@ async function alreadyStored({ guildId, bodyHash }: Delivery, incoming: Incoming
 async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Date): Promise<IngestResult> {
   const { guildId, bodyHash } = delivery;
   // Everything is read before the transaction: there is one connection, and a transaction holds it.
-  const incoming = await followed(delivery, events);
+  const incoming = await incomingFor(delivery, events);
   if (incoming.length === 0) return { duplicate: false, stored: 0, queued: 0 };
   if (await alreadyStored(delivery, incoming)) return { duplicate: true, stored: 0, queued: 0 };
 
