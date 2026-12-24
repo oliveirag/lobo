@@ -98,8 +98,12 @@ describe('projectSnapshot', () => {
     await prisma.sdDeadline.create({
       data: { guildId: G, title: 'Design doc', dueAt: new Date('2026-09-30T23:59:00Z'), createdBy: 'u' },
     });
-    await prisma.devEvent.create({
-      data: { deliveryId: 'd1', source: 'jira', kind: 'issue.created', key: 'SD', actorName: 'Ana', title: 'SD-4 Login' },
+    const event = { deliveryId: 'd1', source: 'jira', kind: 'issue.created', key: 'SD', actorName: 'Ana' };
+    await prisma.feedEvent.createMany({
+      data: [
+        { ...event, guildId: G, title: 'SD-4 Login' },
+        { ...event, guildId: 'another-server', title: 'SD-5 Not ours' },
+      ],
     });
     const loadSprint = vi.fn(async () => ({
       name: 'Sprint 2',
@@ -117,6 +121,7 @@ describe('projectSnapshot', () => {
     expect(snap).not.toContain('SD-2');
     expect(snap).toContain('Design doc due 2026-09-30T23:59Z');
     expect(snap).toContain('issue.created by Ana: SD-4 Login');
+    expect(snap).not.toContain('Not ours');
   });
 
   it('skips the sprint when Jira fails', async () => {

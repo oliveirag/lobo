@@ -1,49 +1,120 @@
-import type { FastifyReply, FastifyRequest } from 'fastify';
+import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
+import { acceptRaw } from '../../../core/http.js';
 import type { Logger } from '../../../core/log.js';
-import { ingest } from './ingest.js';
+import { RateLimit } from '../../../core/rateLimit.js';
+import { sha256 } from '../../../core/secrets.js';
+import type { HttpDeps } from '../../../core/types.js';
+import { findConnection, signingSecret } from './connections.js';
+import { ingest, type Delivery } from './ingest.js';
 import { verifySignature } from './signature.js';
 import type { FeedSource, NormalizedEvent } from './types.js';
 
 export interface WebhookSpec {
   source: FeedSource;
-  secret: string | undefined;
   signatureHeader: string;
   deliveryHeader: string;
   /** Returns null for pings and anything else that needs a 200 and no storage. */
   normalize(payload: unknown, request: FastifyRequest): NormalizedEvent[] | null;
 }
 
+/** GitHub doesn't resend what it was refused, so this only has to stop a flood. */
+export const REQUESTS_PER_MINUTE = 300;
+
 function header(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name];
   return Array.isArray(value) ? value[0] : value;
 }
 
-export function webhookHandler(spec: WebhookSpec, log: Logger) {
+/** Reads and stores a delivery whose signature was already checked. */
+async function store(
+  spec: WebhookSpec,
+  request: FastifyRequest,
+  reply: FastifyReply,
+  body: Buffer,
+  log: Logger,
+  from: Pick<Delivery, 'guildId' | 'bodyHash'> = {},
+) {
+  const delivery = header(request, spec.deliveryHeader);
+  if (!delivery) return reply.code(400).send({ error: `Missing ${spec.deliveryHeader}` });
+
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return reply.code(400).send({ error: 'Invalid JSON' });
+  }
+
+  const events = spec.normalize(payload, request);
+  if (events === null) return reply.code(200).send({ ok: true });
+
+  try {
+    const result = await ingest({ id: `${spec.source}:${delivery}`, ...from }, events);
+    return reply.code(result.duplicate ? 200 : 202).send(result);
+  } catch (error) {
+    log.error(`${spec.source} webhook ${delivery} failed`, error);
+    return reply.code(500).send({ error: 'Could not store the event' });
+  }
+}
+
+/** One address and secret for the whole bot. Only Jira still uses this. */
+export function sharedWebhook(spec: WebhookSpec, secret: string | undefined, log: Logger) {
   return async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!spec.secret) return reply.code(503).send({ error: `${spec.source} webhooks are not configured` });
+    if (!secret) return reply.code(503).send({ error: `${spec.source} webhooks are not configured` });
     if (!Buffer.isBuffer(request.body)) return reply.code(415).send({ error: 'Send the webhook as application/json' });
-    if (!verifySignature(spec.secret, request.body, header(request, spec.signatureHeader))) {
+    if (!verifySignature(secret, request.body, header(request, spec.signatureHeader))) {
       return reply.code(401).send({ error: 'Bad signature' });
     }
-    const delivery = header(request, spec.deliveryHeader);
-    if (!delivery) return reply.code(400).send({ error: `Missing ${spec.deliveryHeader}` });
-
-    let payload: unknown;
-    try {
-      payload = JSON.parse(request.body.toString('utf8'));
-    } catch {
-      return reply.code(400).send({ error: 'Invalid JSON' });
-    }
-
-    const events = spec.normalize(payload, request);
-    if (events === null) return reply.code(200).send({ ok: true });
-
-    try {
-      const result = await ingest(`${spec.source}:${delivery}`, events);
-      return reply.code(result.duplicate ? 200 : 202).send(result);
-    } catch (error) {
-      log.error(`${spec.source} webhook ${delivery} failed`, error);
-      return reply.code(500).send({ error: 'Could not store the event' });
-    }
+    return store(spec, request, reply, request.body, log);
   };
+}
+
+type AddressedRequest = FastifyRequest<{ Params: { address: string } }>;
+
+/** Each server's own address and secret. Takes over the scope it's given. */
+export function privateWebhook(app: FastifyInstance, spec: WebhookSpec, { env, log }: HttpDeps): void {
+  const limit = new RateLimit(REQUESTS_PER_MINUTE, 60_000);
+
+  // The one answer for anyone who hasn't proven they hold the secret, so it says nothing about the address.
+  const refuse = (reply: FastifyReply) =>
+    reply.code(401).header('connection', 'close').send({ error: 'Unknown address or wrong secret' });
+
+  acceptRaw(app);
+  app.setErrorHandler<Error & { statusCode?: number }>((error, _request, reply) => {
+    // A body that is too big or cut short. Its signature was never checked.
+    if (error.statusCode && error.statusCode < 500) return refuse(reply);
+    log.error(`${spec.source} webhook failed`, error);
+    return reply.code(500).send({ error: 'Something went wrong' });
+  });
+
+  app.post(
+    `/webhooks/${spec.source}/:address`,
+    {
+      // Runs before the body is read.
+      onRequest: async (request: AddressedRequest, reply) => {
+        const connection = await findConnection(spec.source, request.params.address);
+        if (!connection) return refuse(reply);
+        if (!limit.hit(`${connection.guildId}:${connection.source}`)) {
+          return reply.code(429).header('connection', 'close').send({ error: 'Too many requests' });
+        }
+      },
+    },
+    async (request: AddressedRequest, reply) => {
+      // Looked up again, because a manager may have replaced it while the body was on its way.
+      const connection = await findConnection(spec.source, request.params.address);
+      if (!connection || !env.encryptionKey) return refuse(reply);
+      const secret = signingSecret(env.encryptionKey, connection);
+      if (!secret) {
+        log.warn(`can't read the ${spec.source} secret of server ${connection.guildId}. Did ENCRYPTION_KEY change?`);
+        return refuse(reply);
+      }
+      const { body } = request;
+      if (!Buffer.isBuffer(body) || !verifySignature(secret, body, header(request, spec.signatureHeader))) return refuse(reply);
+
+      // GitHub's form starts on the wrong content type, so say it plainly. The manager reads this on GitHub.
+      if (!/^application\/json\b/i.test(header(request, 'content-type') ?? '')) {
+        return reply.code(415).send({ error: 'Set the content type to application/json' });
+      }
+      return store(spec, request, reply, body, log, { guildId: connection.guildId, bodyHash: sha256(body) });
+    },
+  );
 }

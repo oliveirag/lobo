@@ -83,18 +83,17 @@ describe('modules that start off', () => {
 
   it('posts feeds only while the server has them on', async () => {
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
-    for (const [server, channel] of [[a, devA], [b, devB]] as const) {
-      await bot.turnOn(server, 'dev');
-      await bot.command(manager(server), 'config dev add', { source: 'github', target: 'o/r', channel });
-    }
+    for (const server of [a, b]) await bot.turnOn(server, 'dev');
+    const hooks = [await bot.followRepo(manager(a), 'o/r', devA), await bot.followRepo(manager(b), 'o/r', devB)];
     await bot.command(manager(b), 'config modules disable', { module: 'dev' });
 
-    await bot.github('release', {
+    const release = {
       action: 'published',
       repository: { full_name: 'o/r' },
       release: { tag_name: 'v1', name: 'First', prerelease: false, html_url: 'https://github.com/o/r/releases/v1', author: { login: 'gui' } },
       sender: { login: 'gui' },
-    });
+    };
+    for (const hook of hooks) expect((await bot.github(hook, 'release', release)).statusCode).toBe(202);
     await bot.runDueJobs();
     expect(devA.sent).toHaveLength(1);
     expect(devB.sent).toEqual([]);

@@ -33,6 +33,10 @@ export function normalizeTarget(source: FeedSource, raw: string): string {
   return key;
 }
 
+export async function hasFeed(guildId: string, source: FeedSource, target: string): Promise<boolean> {
+  return (await prisma.devFeed.count({ where: { guildId, source, key: normalizeTarget(source, target) } })) > 0;
+}
+
 export async function addFeed(
   guildId: string,
   source: FeedSource,
@@ -60,8 +64,9 @@ export function listFeeds(guildId: string): Promise<DevFeed[]> {
   return prisma.devFeed.findMany({ where: { guildId }, orderBy: [{ source: 'asc' }, { key: 'asc' }] });
 }
 
-export function feedTargets(source: FeedSource, key: string): Promise<{ guildId: string; channelId: string }[]> {
-  return prisma.devFeed.findMany({ where: { source, key }, select: { guildId: true, channelId: true } });
+/** Who follows a repo or project and where they want it. Pass `guildId` to ask about one server. */
+export function feedTargets(source: FeedSource, key: string, guildId?: string): Promise<{ guildId: string; channelId: string }[]> {
+  return prisma.devFeed.findMany({ where: { source, key, guildId }, select: { guildId: true, channelId: true } });
 }
 
 export async function removeFeedsForChannel(channelId: string): Promise<number> {

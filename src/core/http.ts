@@ -26,3 +26,11 @@ export function acceptRawJson(app: FastifyInstance, bodyLimit = WEBHOOK_BODY_LIM
     done(null, body);
   });
 }
+
+/** In this scope, every body arrives as a raw Buffer whatever its type, so it can be checked before anything reads it. */
+export function acceptRaw(app: FastifyInstance, bodyLimit = WEBHOOK_BODY_LIMIT): void {
+  app.removeAllContentTypeParsers();
+  app.addContentTypeParser('*', { parseAs: 'buffer', bodyLimit }, (_req, body, done) => {
+    done(null, body);
+  });
+}

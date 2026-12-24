@@ -1,3 +1,4 @@
+import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
 import { ApplicationCommandOptionType, Events, PermissionFlagsBits, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
 import { vi } from 'vitest';
@@ -28,6 +29,23 @@ import { testEnv } from './helpers.js';
 
 const MODULES = fileURLToPath(new URL('../src/modules', import.meta.url));
 const ATLASSIAN = 'https://lobo-test.atlassian.net';
+const PUBLIC_URL = 'https://lobo.test';
+/** Made up, and only ever used here. */
+const ENCRYPTION_KEY = Buffer.alloc(32, 'test key ');
+
+/** What a manager pastes into GitHub. */
+export interface Webhook {
+  url: string;
+  secret: string;
+}
+
+/** Copies the address and secret out of lobo's reply, like a manager would. */
+export function webhookIn(reply: { text: string }): Webhook {
+  const [, url] = /^Payload URL\n```\n(\S+)\n```$/m.exec(reply.text) ?? [];
+  const [, secret] = /^Secret\n```\n(\S+)\n```$/m.exec(reply.text) ?? [];
+  if (!url || !secret) throw new Error(`No webhook address and secret in: ${reply.text}`);
+  return { url, secret };
+}
 
 type OptionValue = string | number | boolean | FakeUser | FakeMember | FakeChannel | FakeRole;
 type Options = Record<string, OptionValue>;
@@ -37,15 +55,17 @@ type Options = Record<string, OptionValue>;
  * Starts from an empty database. Call `stop()` after each test: it throws if a handler logged an error
  * or anything tried to reach the internet.
  */
-export async function startBot(): Promise<TestBot> {
+export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
   await resetDb();
   return new TestBot(
     buildRegistry(await loadModules(MODULES, null)),
     testEnv({
       ownerIds: [],
-      githubWebhookSecret: 'github-secret',
+      encryptionKey: ENCRYPTION_KEY,
+      publicUrl: PUBLIC_URL,
       jiraWebhookSecret: 'jira-secret',
       jira: { baseUrl: ATLASSIAN, email: 'lobo@example.com', token: 'token' },
+      ...overrides,
     }),
   );
 }
@@ -56,6 +76,10 @@ export class TestBot {
   atlassian: ((url: URL, init?: RequestInit) => Response | Promise<Response>) | null = null;
   /** Errors lobo logged. Empty it in a test that expects some. */
   readonly errors: unknown[][] = [];
+  /** Everything lobo logged, errors included. */
+  readonly logs: unknown[][] = [];
+  /** Makes Discord refuse the next answer to a command. It gets what lobo tried to say. */
+  refuseReply: ((payload: unknown) => Error) | null = null;
   private readonly http;
   private readonly realFetch = globalThis.fetch;
   private readonly logSpies;
@@ -67,12 +91,16 @@ export class TestBot {
     private readonly env: Env,
   ) {
     this.logSpies = [
-      vi.spyOn(log, 'error').mockImplementation((...args) => void this.errors.push(args)),
+      vi.spyOn(log, 'error').mockImplementation((...args) => {
+        this.logs.push(args);
+        this.errors.push(args);
+      }),
       // A TypeError in a warning means a handler hit something the fake Discord doesn't have.
       vi.spyOn(log, 'warn').mockImplementation((...args) => {
+        this.logs.push(args);
         if (args.some((arg) => arg instanceof TypeError)) this.errors.push(args);
       }),
-      vi.spyOn(log, 'info').mockImplementation(() => {}),
+      vi.spyOn(log, 'info').mockImplementation((...args) => void this.logs.push(args)),
     ];
     globalThis.fetch = (input, init) => this.request(new URL(input instanceof Request ? input.url : input), init);
 
@@ -97,9 +125,9 @@ export class TestBot {
     throw error;
   }
 
-  /** A server lobo is already in. */
-  server(name: string): FakeServer {
-    const server = new FakeServer(this.client, name);
+  /** A server lobo is already in. Pass an `id` for one that has saved data. */
+  server(name: string, id?: string): FakeServer {
+    const server = new FakeServer(this.client, name, id);
     this.client.servers.push(server);
     this.client.guilds.cache.set(server.id, server);
     return server;
@@ -122,7 +150,9 @@ export class TestBot {
     const interaction = Object.assign(new BotInteraction('command', member, channel), {
       commandName: name,
       options: optionReader(member, subs, options),
+      refuse: this.refuseReply,
     });
+    this.refuseReply = null;
     await this.client.emit(Events.InteractionCreate, interaction);
     return interaction;
   }
@@ -179,12 +209,17 @@ export class TestBot {
     await this.client.emit(Events.GuildDelete, server);
   }
 
-  /** Sends a signed GitHub webhook. `delivery` defaults to a new one each time. */
-  github(event: string, payload: unknown, opts: { secret?: string; delivery?: string } = {}) {
-    return this.webhook('/webhooks/github', payload, (body) => ({
+  /** Follows a repo on GitHub, and returns the webhook lobo gave the manager for it. */
+  async followRepo(member: FakeMember, target: string, channel: FakeChannel): Promise<Webhook> {
+    return webhookIn(await this.command(member, 'config dev add', { source: 'github', target, channel }));
+  }
+
+  /** Sends a GitHub delivery to a webhook, signed with its secret. `delivery` defaults to a new one each time. */
+  github(webhook: Webhook, event: string, payload: unknown, opts: { delivery?: string } = {}) {
+    return this.webhook(webhook.url, payload, (body) => ({
       'x-github-event': event,
       'x-github-delivery': opts.delivery ?? `delivery-${++this.deliveries}`,
-      'x-hub-signature-256': signBody(opts.secret ?? this.env.githubWebhookSecret!, body),
+      'x-hub-signature-256': signBody(webhook.secret, body),
     }));
   }
   /** Sends a signed Jira webhook. */
@@ -196,12 +231,11 @@ export class TestBot {
   }
   private webhook(url: string, payload: unknown, headers: (body: string) => Record<string, string>) {
     const body = JSON.stringify(payload);
-    return this.http.inject({
-      method: 'POST',
-      url,
-      payload: body,
-      headers: { 'content-type': 'application/json', ...headers(body) },
-    });
+    return this.post(url, body, { 'content-type': 'application/json', ...headers(body) });
+  }
+  /** Any POST to lobo's HTTP server, exactly as given. */
+  post(url: string, body: string | Readable, headers: Record<string, string>) {
+    return this.http.inject({ method: 'POST', url: url.replace(PUBLIC_URL, ''), payload: body, headers });
   }
 
   /**

@@ -1,4 +1,4 @@
-import type { DevEvent } from '@prisma/client';
+import type { FeedEvent } from '@prisma/client';
 import { EmbedBuilder } from 'discord.js';
 import { BRAND_COLOR, ERROR_COLOR, SUCCESS_COLOR } from '../../../core/embeds.js';
 import type { DevEventKind } from './types.js';
@@ -29,7 +29,7 @@ const COLOR: Partial<Record<DevEventKind, number>> = {
 
 const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
-export function renderEvent(event: DevEvent): EmbedBuilder {
+export function renderEvent(event: FeedEvent): EmbedBuilder {
   const kind = event.kind as DevEventKind;
   const label = LABEL[kind] ?? event.kind;
   const embed = new EmbedBuilder()

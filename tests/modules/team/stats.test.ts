@@ -21,10 +21,11 @@ function devEvent(
   key: string,
   kind: string,
   actor: string,
-  extra: { count?: number; at?: Date } = {},
+  extra: { count?: number; at?: Date; guildId?: string } = {},
 ) {
-  return prisma.devEvent.create({
+  return prisma.feedEvent.create({
     data: {
+      guildId: extra.guildId ?? 'g1',
       deliveryId: `${source}:t${seq++}#0`,
       source,
       kind,
@@ -57,7 +58,8 @@ async function seedEvents() {
   await devEvent('github', 'sducf/zaklang', 'push', 'bob', { count: 4 });
   await devEvent('jira', 'SD', 'issue.done', 'acc-1');
   await devEvent('jira', 'SD', 'issue.transitioned', 'acc-1');
-  // Not counted: another repo, and too long ago.
+  // Not counted: another server's, another repo, and too long ago.
+  await devEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 10, guildId: 'g2' });
   await devEvent('github', 'someone/else', 'push', 'gui', { count: 10 });
   await devEvent('github', 'sducf/zaklang', 'push', 'gui', { count: 10, at: daysAgo(30) });
 }

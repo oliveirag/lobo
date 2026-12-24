@@ -15,7 +15,8 @@ describe('parseEnv', () => {
       enabledModules: null,
       ownerIds: [],
       isProduction: false,
-      githubWebhookSecret: undefined,
+      encryptionKey: undefined,
+      publicUrl: undefined,
       jiraWebhookSecret: undefined,
     });
   });
@@ -37,10 +38,24 @@ describe('parseEnv', () => {
     expect(() => parseEnv({})).toThrow(/DISCORD_TOKEN.*DISCORD_CLIENT_ID/);
   });
 
-  it('reads webhook secrets and treats empty ones as unset', () => {
-    const env = parseEnv({ ...base, GITHUB_WEBHOOK_SECRET: 'gh', JIRA_WEBHOOK_SECRET: '' });
-    expect(env.githubWebhookSecret).toBe('gh');
-    expect(env.jiraWebhookSecret).toBeUndefined();
+  it('reads the Jira webhook secret and treats an empty one as unset', () => {
+    expect(parseEnv({ ...base, JIRA_WEBHOOK_SECRET: 'jira' }).jiraWebhookSecret).toBe('jira');
+    expect(parseEnv({ ...base, JIRA_WEBHOOK_SECRET: '' }).jiraWebhookSecret).toBeUndefined();
+  });
+
+  it('reads the encryption key, and starts without it when it is missing or malformed', () => {
+    const read = (ENCRYPTION_KEY?: string) => parseEnv({ ...base, ENCRYPTION_KEY }).encryptionKey;
+    expect(read('0f'.repeat(32))).toEqual(Buffer.alloc(32, 0x0f));
+    expect(read(` "${'0F'.repeat(32)}"\n`)).toEqual(Buffer.alloc(32, 0x0f));
+    for (const bad of [undefined, '', 'short', '0f'.repeat(31), '0f'.repeat(33), 'zz'.repeat(32)]) expect(read(bad), bad).toBeUndefined();
+  });
+
+  it('reads the public address with or without https, and nothing less safe', () => {
+    const read = (PUBLIC_URL?: string) => parseEnv({ ...base, PUBLIC_URL }).publicUrl;
+    for (const good of ['https://lobo.example', 'lobo.example', 'https://lobo.example/webhooks/', ' "lobo.example" ']) {
+      expect(read(good), good).toBe('https://lobo.example');
+    }
+    for (const bad of [undefined, '', 'http://lobo.example', 'ftp://lobo.example', 'https://']) expect(read(bad), bad).toBeUndefined();
   });
 
   it('reads Jira API access only when all three vars are set', () => {
