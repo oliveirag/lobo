@@ -137,6 +137,26 @@ describe('private Jira feeds', () => {
     expect((await bot.jira(hook, created('Still works'))).statusCode).toBe(202);
   });
 
+  it('shows the webhook when it moves a feed from before that was never connected', async () => {
+    const [mia, dev] = [manager(a), a.channel('dev')];
+    await prisma.devFeed.create({ data: { guildId: a.id, source: 'jira', key: 'APP', channelId: a.channel('old').id } });
+    const hook = await bot.followProject(mia, 'APP', dev);
+    await bot.jira(hook, created('Moved'));
+    await bot.runDueJobs();
+    expect(dev.sent).toHaveLength(1);
+  });
+
+  it('puts only Jira projects in the filter of a server that follows repos too', async () => {
+    const [mia, dev] = [manager(a), a.channel('dev')];
+    await bot.followRepo(mia, 'o/r', dev);
+    for (const reply of [
+      await bot.command(mia, 'config dev add', { source: 'jira', target: 'APP', channel: dev }),
+      await bot.command(mia, 'config dev reconnect', { source: 'jira' }),
+    ]) {
+      expect(reply.text).toContain('`project in ("APP")`');
+    }
+  });
+
   it('says what is still missing when it reconnects a server without projects', async () => {
     const reply = await bot.command(manager(a), 'config dev reconnect', { source: 'jira' });
     expect(reply.text).toContain('/config dev add');
@@ -153,6 +173,7 @@ describe('private Jira feeds', () => {
     const reply = await bot.command(manager(a), 'config dev add', { source: 'jira', target: 'APP', channel: a.channel('dev') });
     expect(tried).toBeDefined();
     expect(reply.text).toContain('/config dev reconnect source:Jira');
+    expect(reply.text).toContain('the webhook in Jira would need the new ones');
     expect(reply.ephemeral).toBe(true);
     const logged = inspect(bot.logs, { depth: null });
     expect(logged).toContain('10062');
@@ -253,6 +274,24 @@ describe('private Jira feeds', () => {
     expect(logged).not.toContain(address(hook));
   });
 
+  it('takes no more from one delivery than a real update has, so it can’t hold up other servers', async () => {
+    const hook = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+    const flood = updated('Flood', Array.from({ length: 20_000 }, () => ({ field: 'status', fromString: 'To Do', toString: 'Done' })));
+    expect((await bot.jira(hook, flood)).json()).toEqual({ duplicate: false, stored: 10, queued: 10 });
+
+    // A big update with everything else in it still posts what matters.
+    const fields = Array.from({ length: 500 }, (_, i) => ({ field: `Field ${i}`, fromString: null, toString: 'x' }));
+    const real = updated('Real', [...fields, { field: 'status', fromString: 'To Do', toString: 'Done' }, { field: 'assignee', toString: 'Ana' }]);
+    expect((await bot.jira(hook, real)).json()).toMatchObject({ stored: 2 });
+  });
+
+  it('posts a move even next to a change it can’t read', async () => {
+    const hook = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+    const items: unknown[] = [null, 'x', {}, { field: 7 }, { field: 'Points', toString: 5 }, { field: 'assignee', toString: 5 }];
+    const res = await bot.jira(hook, updated('Task', [...items, { field: 'status', fromString: 'To Do', toString: 'Done' }]));
+    expect(res.json()).toMatchObject({ stored: 1 });
+  });
+
   it('counts only the issues a server received in its progress', async () => {
     for (const server of [a, b]) {
       await bot.turnOn(server, 'team');
@@ -328,7 +367,7 @@ const created = (summary: string, project = 'APP') => ({
   issue: issue(summary, project),
 });
 
-const updated = (summary: string, items: object[], project = 'APP') => ({
+const updated = (summary: string, items: unknown[], project = 'APP') => ({
   timestamp: ++timestamp,
   webhookEvent: 'jira:issue_updated',
   issue_event_type_name: 'issue_generic',
