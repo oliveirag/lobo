@@ -14,6 +14,12 @@ describe('buildServer', () => {
     await app.close();
   });
 
+  it('gives up on requests that never finish', async () => {
+    const app = buildServer();
+    expect(app.server.requestTimeout).toBe(30_000);
+    await app.close();
+  });
+
   it('mounts module routes and hands them deps', async () => {
     const hello: HttpRoutes = async (app, { env }) => {
       app.get('/hello', async () => ({ port: env.port }));

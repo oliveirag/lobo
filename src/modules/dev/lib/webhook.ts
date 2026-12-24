@@ -17,6 +17,15 @@ export interface WebhookSpec {
   normalize(payload: unknown, request: FastifyRequest): NormalizedEvent[] | null;
 }
 
+/**
+ * Any server's manager holds a valid secret, and JSON takes many times its size in memory. GitHub can send up to
+ * 25 MB, but what lobo reads stays far below this.
+ */
+const BODY_LIMIT = 5 * 1024 * 1024;
+
+/** GitHub sends a 36-character id. */
+const MAX_DELIVERY_ID = 200;
+
 /** GitHub doesn't resend what it was refused, so this only has to stop a flood. */
 export const REQUESTS_PER_MINUTE = 300;
 
@@ -36,6 +45,7 @@ async function store(
 ) {
   const delivery = header(request, spec.deliveryHeader);
   if (!delivery) return reply.code(400).send({ error: `Missing ${spec.deliveryHeader}` });
+  if (delivery.length > MAX_DELIVERY_ID) return reply.code(400).send({ error: `${spec.deliveryHeader} is too long` });
 
   let payload: unknown;
   try {
@@ -78,7 +88,7 @@ export function privateWebhook(app: FastifyInstance, spec: WebhookSpec, { env, l
   const refuse = (reply: FastifyReply) =>
     reply.code(401).header('connection', 'close').send({ error: 'Unknown address or wrong secret' });
 
-  acceptRaw(app);
+  acceptRaw(app, BODY_LIMIT);
   app.setErrorHandler<Error & { statusCode?: number }>((error, _request, reply) => {
     // A body that is too big or cut short. Its signature was never checked.
     if (error.statusCode && error.statusCode < 500) return refuse(reply);

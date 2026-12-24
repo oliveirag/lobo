@@ -55,8 +55,10 @@ export async function connect(env: Env, guildId: string, source: FeedSource, rep
   return { url: `${publicUrl}/webhooks/${source}/${saved.address}`, secret: saved.secret };
 }
 
-export async function isConnected(guildId: string, source: FeedSource): Promise<boolean> {
-  return (await prisma.feedConnection.count({ where: { guildId, source } })) > 0;
+/** Whether deliveries can get through: the server has a connection and lobo can still read its secret. */
+export async function isConnected(env: Env, guildId: string, source: FeedSource): Promise<boolean> {
+  const connection = await prisma.feedConnection.findUnique({ where: { guildId_source: { guildId, source } } });
+  return connection !== null && env.encryptionKey !== undefined && signingSecret(env.encryptionKey, connection) !== null;
 }
 
 export function findConnection(source: FeedSource, address: string): Promise<FeedConnection | null> {

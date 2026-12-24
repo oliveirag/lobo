@@ -76,7 +76,8 @@ function publicUrl(value: string | undefined): string | undefined {
   if (!address) return undefined;
   try {
     const url = new URL(/^[a-z]+:\/\//i.test(address) ? address : `https://${address}`);
-    return url.protocol === 'https:' ? url.origin : undefined;
+    // Letters, digits, dots and dashes only, so an unfilled "${{...}}" placeholder doesn't pass for a domain.
+    return url.protocol === 'https:' && /^[a-z0-9.-]+$/.test(url.hostname) ? url.origin : undefined;
   } catch {
     return undefined;
   }

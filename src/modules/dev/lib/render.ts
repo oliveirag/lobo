@@ -1,6 +1,7 @@
 import type { FeedEvent } from '@prisma/client';
 import { EmbedBuilder } from 'discord.js';
 import { BRAND_COLOR, ERROR_COLOR, SUCCESS_COLOR } from '../../../core/embeds.js';
+import { MAX_DETAIL, MAX_TITLE, clip } from './text.js';
 import type { DevEventKind } from './types.js';
 
 const LABEL: Record<DevEventKind, string> = {
@@ -27,7 +28,6 @@ const COLOR: Partial<Record<DevEventKind, number>> = {
   'pr.approved': SUCCESS_COLOR,
 };
 
-const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 export function renderEvent(event: FeedEvent): EmbedBuilder {
   const kind = event.kind as DevEventKind;
@@ -35,9 +35,9 @@ export function renderEvent(event: FeedEvent): EmbedBuilder {
   const embed = new EmbedBuilder()
     .setColor(COLOR[kind] ?? BRAND_COLOR)
     .setAuthor({ name: clip(`${label} · ${event.key}`, 256) })
-    .setTitle(clip(event.title, 256))
+    .setTitle(clip(event.title, MAX_TITLE))
     .setTimestamp(event.createdAt);
   if (event.url && /^https?:\/\//.test(event.url)) embed.setURL(event.url);
-  if (event.detail) embed.setDescription(clip(event.detail, 4096));
+  if (event.detail) embed.setDescription(clip(event.detail, MAX_DETAIL));
   return embed;
 }

@@ -33,8 +33,14 @@ export function normalizeTarget(source: FeedSource, raw: string): string {
   return key;
 }
 
-export async function hasFeed(guildId: string, source: FeedSource, target: string): Promise<boolean> {
-  return (await prisma.devFeed.count({ where: { guildId, source, key: normalizeTarget(source, target) } })) > 0;
+/** The feed this server already has for a repo or project. Without one, throws if there's no room for another. */
+export async function findFeed(guildId: string, source: FeedSource, target: string): Promise<DevFeed | null> {
+  const key = normalizeTarget(source, target);
+  const existing = await prisma.devFeed.findUnique({ where: { guildId_source_key: { guildId, source, key } } });
+  if (!existing && (await prisma.devFeed.count({ where: { guildId } })) >= MAX_FEEDS_PER_GUILD) {
+    throw new UserError(`This server already has ${MAX_FEEDS_PER_GUILD} feeds. Remove one first.`);
+  }
+  return existing;
 }
 
 export async function addFeed(
@@ -44,11 +50,8 @@ export async function addFeed(
   channelId: string,
 ): Promise<{ key: string; moved: boolean }> {
   const key = normalizeTarget(source, target);
+  const existing = await findFeed(guildId, source, target);
   const where = { guildId_source_key: { guildId, source, key } };
-  const existing = await prisma.devFeed.findUnique({ where });
-  if (!existing && (await prisma.devFeed.count({ where: { guildId } })) >= MAX_FEEDS_PER_GUILD) {
-    throw new UserError(`This server already has ${MAX_FEEDS_PER_GUILD} feeds. Remove one first.`);
-  }
   await prisma.devFeed.upsert({ where, create: { guildId, source, key, channelId }, update: { channelId } });
   return { key, moved: existing !== null && existing.channelId !== channelId };
 }

@@ -22,6 +22,12 @@ describe('private GitHub feeds', () => {
 
   const manager = (server: FakeServer) => server.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
 
+  /** Progress counts events from before the command, so let the clock move past the last one. */
+  async function progress(server: FakeServer): Promise<string> {
+    await new Promise((resolve) => setTimeout(resolve, 5));
+    return (await bot.command(server.member('ana'), 'progress')).text;
+  }
+
   it('lets two servers follow the same repo without affecting each other', async () => {
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
     const hookA = await bot.followRepo(manager(a), 'o/r', devA);
@@ -104,7 +110,7 @@ describe('private GitHub feeds', () => {
 
     // Following it later doesn't bring back what was sent before.
     await bot.followRepo(mia, 'o/third', dev);
-    expect((await bot.command(a.member('ana'), 'progress')).text).toContain('2 merged');
+    expect(await progress(a)).toContain('2 merged');
   });
 
   it('shows nothing to a server that only names someone else’s repo', async () => {
@@ -114,7 +120,7 @@ describe('private GitHub feeds', () => {
     await bot.github(hook, 'pull_request', mergedPr('Private'));
     await bot.runDueJobs();
     expect(b.channel('dev').sent).toEqual([]);
-    expect((await bot.command(b.member('ben'), 'progress')).text).toContain('0 merged');
+    expect(await progress(b)).toContain('0 merged');
   });
 
   it('shows the address, secret and steps only to the manager who ran the command', async () => {
@@ -154,8 +160,7 @@ describe('private GitHub feeds', () => {
       await bot.post(hook.url, JSON.stringify(mergedPr('x')), { 'content-type': 'application/json', 'x-github-event': 'push', 'x-github-delivery': 'n' }),
       await bot.post(hook.url, 'payload=%7B%7D', { 'content-type': 'application/x-www-form-urlencoded' }),
       await bot.post(hook.url, '', {}),
-      // GitHub never sends more than 25 MB.
-      await bot.post(hook.url, 'x', { 'content-type': 'application/json', 'content-length': String(26 * 1024 * 1024) }),
+      await bot.post(hook.url, 'x', { 'content-type': 'application/json', 'content-length': String(6 * 1024 * 1024) }),
     ];
     expect(badSignature.statusCode).toBe(401);
     const comparable = (res: typeof badSignature) => {
@@ -232,8 +237,8 @@ describe('private GitHub feeds', () => {
     await bot.github(hookA, 'pull_request', mergedPr('One'));
     await bot.github(hookA, 'pull_request', mergedPr('Two'));
     await bot.github(hookB, 'pull_request', mergedPr('Three'));
-    expect((await bot.command(a.member('ana'), 'progress')).text).toContain('2 merged');
-    expect((await bot.command(b.member('ben'), 'progress')).text).toContain('1 merged');
+    expect(await progress(a)).toContain('2 merged');
+    expect(await progress(b)).toContain('1 merged');
   });
 
   it('stops working for a replaced secret even when the request started before', async () => {
@@ -265,6 +270,52 @@ describe('private GitHub feeds', () => {
     await bot.runDueJobs();
     expect(dev.sent).toEqual([]);
     expect(await bot.followRepo(mia, 'o/r', dev)).toEqual(hook);
+  });
+
+  it('saves only what a post can show, however long the payload is', async () => {
+    const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const huge = mergedPr('x'.repeat(1_000_000));
+    huge.pull_request.html_url = `https://github.com/${'y'.repeat(1_000_000)}`;
+    huge.pull_request.base.ref = 'z'.repeat(1_000_000);
+    huge.pull_request.user.login = 'w'.repeat(1_000_000);
+    expect((await bot.github(hook, 'pull_request', huge)).statusCode).toBe(202);
+    expect((await bot.github(hook, 'pull_request', mergedPr('Fine'), { delivery: 'd'.repeat(1_000) })).statusCode).toBe(400);
+    expect(JSON.stringify(await prisma.feedEvent.findMany()).length).toBeLessThan(10_000);
+    await bot.runDueJobs();
+    expect(a.channel('dev').sent).toHaveLength(1);
+  });
+
+  it('ignores a push with more commits than GitHub ever sends', async () => {
+    const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const push = (commits: number) => ({
+      ref: 'refs/heads/main',
+      repository: { full_name: 'o/r', default_branch: 'main' },
+      sender: { login: 'gui' },
+      commits: Array.from({ length: commits }, () => ({})),
+    });
+    expect((await bot.github(hook, 'push', push(2_048))).json()).toMatchObject({ stored: 1 });
+    expect((await bot.github(hook, 'push', push(2_049))).json()).toMatchObject({ stored: 0 });
+  });
+
+  it('can’t use a secret copied from another server’s row', async () => {
+    const hookA = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const hookB = await bot.followRepo(manager(b), 'o/r', b.channel('dev'));
+    const row = await prisma.feedConnection.findFirstOrThrow({ where: { guildId: a.id } });
+    await prisma.feedConnection.updateMany({ where: { guildId: b.id }, data: { webhook: row.webhook } });
+    for (const secret of [hookA.secret, hookB.secret]) {
+      expect((await bot.github({ url: hookB.url, secret }, 'pull_request', mergedPr('x'))).statusCode).toBe(401);
+    }
+  });
+
+  it('still says GitHub needs connecting after an add that was refused', async () => {
+    const [mia, dev] = [manager(a), a.channel('dev')];
+    await prisma.devFeed.createMany({
+      data: Array.from({ length: 25 }, (_, i) => ({ guildId: a.id, source: 'github', key: `o/r${i}`, channelId: dev.id })),
+    });
+    const add = await bot.command(mia, 'config dev add', { source: 'github', target: 'o/new', channel: dev });
+    expect(add.text).toContain('already has 25 feeds');
+    expect((await bot.command(mia, 'config dev list')).text).toContain('/config dev reconnect source:GitHub');
+    expect(webhookIn(await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r1', channel: dev })).secret).toBeTruthy();
   });
 
   it('has no shared GitHub address anymore', async () => {
@@ -335,9 +386,11 @@ describe('without the encryption key or the public address', () => {
       a = bot.server('Alpha', saved!.guildId);
       await bot.turnOn(a, 'dev');
       await prisma.feedConnection.create({ data: saved! });
+      await prisma.devFeed.create({ data: { guildId: a.id, source: 'github', key: 'o/r', channelId: a.channel('dev').id } });
+      const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
       expect((await bot.github(hook, 'pull_request', mergedPr('x'))).statusCode).toBe(401);
+      expect((await bot.command(mia, 'config dev list')).text).toContain('/config dev reconnect source:GitHub');
       if (encryptionKey) {
-        const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
         const add = await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r', channel: a.channel('dev') });
         expect(add.text).toContain('/config dev reconnect source:GitHub');
         const fresh = webhookIn(await bot.command(mia, 'config dev reconnect', { source: 'github' }));

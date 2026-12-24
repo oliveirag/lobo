@@ -4,6 +4,7 @@ import { scheduleJob } from '../../../core/scheduler.js';
 import { prisma } from '../../../db.js';
 import dev from '../index.js';
 import { feedTargets } from './feeds.js';
+import { MAX_DETAIL, MAX_TITLE, clip } from './text.js';
 import { NOTIFY_KINDS, type NormalizedEvent } from './types.js';
 
 export const NOTIFY_JOB = 'dev.notify';
@@ -64,10 +65,27 @@ interface Incoming {
   channelId: string | null;
 }
 
+const MAX_NAME = 200;
+const MAX_STREAM = 500;
+const MAX_URL = 2_048;
+
+/** Cuts an event down to what lobo can show, so one server can't fill the database with huge payloads. */
+function trimmed(e: NormalizedEvent): NormalizedEvent {
+  return {
+    ...e,
+    actor: e.actor && clip(e.actor, MAX_NAME),
+    actorName: e.actorName && clip(e.actorName, MAX_NAME),
+    title: clip(e.title, MAX_TITLE),
+    url: e.url && e.url.length <= MAX_URL ? e.url : null,
+    detail: e.detail && clip(e.detail, MAX_DETAIL),
+    stream: e.stream && clip(e.stream, MAX_STREAM),
+  };
+}
+
 /** One entry per event and server that follows it. */
 async function forFollowers(delivery: Delivery, events: NormalizedEvent[]): Promise<Incoming[]> {
   const incoming: Incoming[] = [];
-  for (const [i, e] of events.entries()) {
+  for (const [i, e] of events.map(trimmed).entries()) {
     for (const { guildId, channelId } of await feedTargets(e.source, e.key, delivery.guildId)) {
       const event = await promoteFix(guildId, e);
       const posts = NOTIFY_KINDS.has(event.kind) && (await isModuleEnabled(guildId, dev));

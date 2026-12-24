@@ -5,7 +5,7 @@ import { UserError } from '../../core/errors.js';
 import { log } from '../../core/log.js';
 import { prisma } from '../../db.js';
 import { connect, isConnected, type Webhook } from './lib/connections.js';
-import { SOURCE_LABEL, addFeed, canPost, describeFeeds, hasFeed, listFeeds, removeFeed } from './lib/feeds.js';
+import { SOURCE_LABEL, addFeed, canPost, describeFeeds, findFeed, listFeeds, removeFeed } from './lib/feeds.js';
 import { getFailureRole, mentionProblem, setFailureRole } from './lib/settings.js';
 import type { FeedSource } from './lib/types.js';
 
@@ -109,7 +109,7 @@ export default configSection({
       const feeds = await listFeeds(guildId);
       const follows = (source: FeedSource): boolean => feeds.some((f) => f.source === source);
       const lines = [describeFeeds(feeds)];
-      if (follows('github') && !(await isConnected(guildId, 'github'))) {
+      if (follows('github') && !(await isConnected(env, guildId, 'github'))) {
         lines.push("GitHub isn't connected, so nothing posts from it. Get its webhook with `/config dev reconnect source:GitHub`.");
       }
       lines.push(`Failure ping: ${roleId ? `<@&${roleId}>` : 'off'}`);
@@ -121,7 +121,7 @@ export default configSection({
 
     const source = interaction.options.getString('source', true) as FeedSource;
     if (sub === 'reconnect') {
-      const had = await isConnected(guildId, source);
+      const had = await isConnected(env, guildId, source);
       const webhook = await connect(env, guildId, source, true);
       const intro = had
         ? 'This is the new GitHub webhook. The old one stopped working, so update it in every repo:'
@@ -144,7 +144,7 @@ export default configSection({
     if (!canPost(channel.permissionsFor(interaction.client.user))) {
       throw new UserError(`I can't post in ${channel}. I need View Channel, Send Messages, and Embed Links there.`);
     }
-    if (source === 'github' && !((await hasFeed(guildId, source, target)) && (await isConnected(guildId, source)))) {
+    if (source === 'github' && !((await findFeed(guildId, source, target)) && (await isConnected(env, guildId, source)))) {
       const webhook = await connect(env, guildId, source);
       const { key } = await addFeed(guildId, source, target, channel.id);
       await showWebhook(interaction, `GitHub **${key}** will post in ${channel} once you add its webhook:`, webhook);

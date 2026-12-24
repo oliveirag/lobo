@@ -55,7 +55,7 @@ describe('parseEnv', () => {
     for (const good of ['https://lobo.example', 'lobo.example', 'https://lobo.example/webhooks/', ' "lobo.example" ']) {
       expect(read(good), good).toBe('https://lobo.example');
     }
-    for (const bad of [undefined, '', 'http://lobo.example', 'ftp://lobo.example', 'https://']) expect(read(bad), bad).toBeUndefined();
+    for (const bad of [undefined, '', 'http://lobo.example', 'ftp://lobo.example', 'https://', '${{RAILWAY_PUBLIC_DOMAIN}}']) expect(read(bad), bad).toBeUndefined();
   });
 
   it('reads Jira API access only when all three vars are set', () => {
