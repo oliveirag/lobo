@@ -210,6 +210,83 @@ describe('private GitHub feeds', () => {
     }
   });
 
+  it('limits how much each connection sends per minute', async () => {
+    const hookA = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const hookB = await bot.followRepo(manager(b), 'o/r', b.channel('dev'));
+    vi.useFakeTimers({ toFake: ['Date'], now: Date.now() });
+    try {
+      const big = 'x'.repeat(5 * 1024 * 1024);
+      for (let i = 0; i < 6; i++) expect((await bot.post(hookA.url, big, {})).statusCode).toBe(401);
+      expect((await bot.github(hookA, 'pull_request', mergedPr('Late'))).statusCode).toBe(429);
+      expect((await bot.github(hookB, 'pull_request', mergedPr('Fine'))).statusCode).toBe(202);
+      vi.setSystemTime(Date.now() + 60_000);
+      expect((await bot.github(hookA, 'pull_request', mergedPr('Later'))).statusCode).toBe(202);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
+  it('counts what really arrives, not the size a request claims', async () => {
+    const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const headers = (body: string) => ({
+      'content-type': 'application/json',
+      'x-github-event': 'pull_request',
+      'x-github-delivery': signBody('any', body),
+      'x-hub-signature-256': signBody(hook.secret, body),
+    });
+    // A proxy may leave the size out.
+    const send = (body: string) => bot.post(hook.url, Readable.from([Buffer.from(body)]), headers(body));
+    for (let i = 0; i < 10; i++) expect((await send(JSON.stringify(mergedPr(`Small ${i}`)))).statusCode).toBe(202);
+    for (let i = 0; i < 10; i++) {
+      const res = await bot.post(hook.url, 'x', { 'content-type': 'application/json', 'content-length': String(6 * 1024 * 1024) });
+      expect(res.statusCode).toBe(401);
+    }
+    expect((await send(JSON.stringify(mergedPr('Still fits')))).statusCode).toBe(202);
+
+    for (let i = 0; i < 5; i++) expect((await send('x'.repeat(5 * 1024 * 1024))).statusCode).toBe(400);
+    expect((await send('x'.repeat(5 * 1024 * 1024))).statusCode).toBe(429);
+  });
+
+  it('keeps an event whose long title is cut in the middle of an emoji', async () => {
+    const dev = a.channel('dev');
+    const hook = await bot.followRepo(manager(a), 'o/r', dev);
+    // With "#1 " in front, the cut lands between the two halves of the first emoji.
+    const res = await bot.github(hook, 'pull_request', mergedPr(`${'x'.repeat(251)}🎉🎉`));
+    expect(res.json()).toMatchObject({ stored: 1, queued: 1 });
+    await bot.runDueJobs();
+    expect(dev.sent.map((m) => m.text)).toEqual([expect.stringContaining(`${'x'.repeat(251)}…`)]);
+  });
+
+  it('shows the same webhook again when a repo is added again', async () => {
+    const [mia, dev] = [manager(a), a.channel('dev')];
+    const works = await bot.followRepo(mia, 'o/r', dev);
+    bot.refuseReply = () => new Error('Discord is down');
+    const lost = await bot.command(mia, 'config dev add', { source: 'github', target: 'o/second', channel: dev });
+    expect(lost.text).toMatch(/run the same command again/i);
+
+    const again = await bot.command(mia, 'config dev add', { source: 'github', target: 'o/second', channel: dev });
+    expect(webhookIn(again)).toEqual(works);
+    expect(again.ephemeral).toBe(true);
+    expect((await bot.github(works, 'pull_request', mergedPr('Still works'))).statusCode).toBe(202);
+  });
+
+  it('says the old webhook is gone when it can’t show the new one', async () => {
+    const mia = manager(a);
+    const old = await bot.followRepo(mia, 'o/r', a.channel('dev'));
+    bot.refuseReply = () => new Error('Discord is down');
+    const lost = await bot.command(mia, 'config dev reconnect', { source: 'github' });
+    expect(lost.text).toMatch(/already stopped working/);
+    expect(lost.text).not.toMatch(/see them/);
+    expect((await bot.github(old, 'pull_request', mergedPr('Old'))).statusCode).toBe(401);
+  });
+
+  it('says what is still missing when it reconnects a server without repos', async () => {
+    const mia = manager(a);
+    expect((await bot.command(mia, 'config dev reconnect', { source: 'github' })).text).toContain('/config dev add');
+    await bot.followRepo(mia, 'o/r', a.channel('dev'));
+    expect((await bot.command(mia, 'config dev reconnect', { source: 'github' })).text).not.toContain('/config dev add');
+  });
+
   it('posts a repeated delivery once per server, even under a new delivery id', async () => {
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
     const hookA = await bot.followRepo(manager(a), 'o/r', devA);

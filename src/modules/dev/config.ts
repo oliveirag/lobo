@@ -21,7 +21,11 @@ const GITHUB_STEPS = [
 ];
 
 /** The only place an address and secret are shown, and only to the manager who asked. */
-async function showWebhook(interaction: ChatInputCommandInteraction, intro: string, { url, secret }: Webhook): Promise<void> {
+async function showWebhook(
+  interaction: ChatInputCommandInteraction,
+  { url, secret }: Webhook,
+  { intro, ifHidden }: { intro: string; ifHidden: string },
+): Promise<void> {
   const steps = [intro, '', ...GITHUB_STEPS, '', 'Every repo this server follows uses this same webhook. Keep both values private.'];
   const embed = ok(steps.join('\n')).addFields(
     { name: 'Payload URL', value: `\`\`\`\n${url}\n\`\`\`` },
@@ -32,7 +36,7 @@ async function showWebhook(interaction: ChatInputCommandInteraction, intro: stri
   } catch (error) {
     // Discord's error carries the whole reply, secret included, so only its code can be logged.
     log.warn(`couldn't show a webhook secret to a manager (Discord error ${String((error as { code?: unknown }).code)})`);
-    throw new UserError(`I couldn't show you the address and secret. Run ${reconnectCommand('github')} to get new ones.`);
+    throw new UserError(`I couldn't show you the address and secret. ${ifHidden}`);
   }
 }
 
@@ -121,12 +125,13 @@ export default configSection({
 
     const source = interaction.options.getString('source', true) as FeedSource;
     if (sub === 'reconnect') {
-      const had = await isConnected(env, guildId, source);
       const webhook = await reconnect(env, guildId, source);
-      const intro = had
-        ? 'This is the new GitHub webhook. The old one stopped working, so update it in every repo:'
-        : 'Add this webhook to every repo this server follows:';
-      await showWebhook(interaction, intro, webhook);
+      const follows = (await listFeeds(guildId)).some((f) => f.source === source);
+      const intro = follows
+        ? 'Use this GitHub webhook in every repo this server follows. Any earlier one from me stopped working, so replace it:'
+        : "This is the server's new GitHub webhook. It doesn't follow any repos yet, so run `/config dev add` for each one too:";
+      const ifHidden = `The old ones already stopped working, so run ${reconnectCommand(source)} again to get new ones.`;
+      await showWebhook(interaction, webhook, { intro, ifHidden });
       return;
     }
     const target = interaction.options.getString('target', true);
@@ -145,12 +150,16 @@ export default configSection({
       throw new UserError(`I can't post in ${channel}. I need View Channel, Send Messages, and Embed Links there.`);
     }
     const existing = await findFeed(guildId, source, target);
-    if (source === 'github' && !(existing && (await isConnected(env, guildId, source)))) {
+    const moving = existing !== null && existing.channelId !== channel.id;
+    if (source === 'github' && !(moving && (await isConnected(env, guildId, source)))) {
       // Before connecting, so a refused feed doesn't leave a connection nobody was shown.
       if (!existing) await requireRoomForFeed(guildId);
       const webhook = await connect(env, guildId, source);
       const { key } = await addFeed(guildId, source, target, channel.id);
-      await showWebhook(interaction, `GitHub **${key}** will post in ${channel} once you add its webhook:`, webhook);
+      await showWebhook(interaction, webhook, {
+        intro: `GitHub **${key}** posts in ${channel} once its webhook is on GitHub:`,
+        ifHidden: `Run the same command again to see them. ${reconnectCommand(source)} replaces them, so the repos you already connected would need the new ones.`,
+      });
       return;
     }
     const { key, moved } = await addFeed(guildId, source, target, channel.id);

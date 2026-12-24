@@ -1,3 +1,4 @@
+import { Transform, type Readable } from 'node:stream';
 import type { FastifyInstance, FastifyReply, FastifyRequest } from 'fastify';
 import { acceptRaw } from '../../../core/http.js';
 import type { Logger } from '../../../core/log.js';
@@ -28,6 +29,9 @@ const MAX_DELIVERY_ID = 200;
 
 /** GitHub doesn't resend what it was refused, so this only has to stop a flood. */
 const REQUESTS_PER_MINUTE = 300;
+
+/** Reading a big body holds up every other server, so there's a limit on the total too. Most deliveries are under 50 KB. */
+const BYTES_PER_MINUTE = 30 * 1024 * 1024;
 
 function header(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name];
@@ -78,18 +82,33 @@ export function sharedWebhook(spec: WebhookSpec, secret: string | undefined, log
   };
 }
 
+/** The same body, cut off with `error` as soon as `allowed` says no to a piece of it. */
+export function metered(body: Readable, allowed: (bytes: number) => boolean, error: Error): Readable {
+  const checked = new Transform({
+    transform: (chunk: Buffer, _encoding, done) => (allowed(chunk.length) ? done(null, chunk) : done(error)),
+  });
+  // Fastify stops listening once it has refused a body. Without this, an error after that would crash the bot.
+  checked.on('error', () => {});
+  // Not `pipeline`, which would close the connection before the answer is sent.
+  body.on('error', (cause) => checked.destroy(cause));
+  return body.pipe(checked);
+}
+
 type AddressedRequest = FastifyRequest<{ Params: { address: string } }>;
 
 /** Each server's own address and secret. Takes over the scope it's given. */
 export function privateWebhook(app: FastifyInstance, spec: WebhookSpec, { env, log }: HttpDeps): void {
-  const limit = new RateLimit(REQUESTS_PER_MINUTE, 60_000);
+  const requests = new RateLimit(REQUESTS_PER_MINUTE, 60_000);
+  const bytes = new RateLimit(BYTES_PER_MINUTE, 60_000);
 
   // The one answer for anyone who hasn't proven they hold the secret, so it says nothing about the address.
   const refuse = (reply: FastifyReply) =>
     reply.code(401).header('connection', 'close').send({ error: 'Unknown address or wrong secret' });
+  const tooMany = Object.assign(new Error('Too many requests'), { statusCode: 429 });
 
   acceptRaw(app, BODY_LIMIT);
   app.setErrorHandler<Error & { statusCode?: number; code?: string }>((error, _request, reply) => {
+    if (error === tooMany) return reply.code(429).header('connection', 'close').send({ error: tooMany.message });
     // A body that is too big or cut short. Its signature was never checked, so only the log says why.
     if (error.statusCode && error.statusCode < 500) {
       log.warn(`${spec.source} webhook refused before its signature was checked: ${error.code ?? error.statusCode}`);
@@ -103,12 +122,13 @@ export function privateWebhook(app: FastifyInstance, spec: WebhookSpec, { env, l
     `/webhooks/${spec.source}/:address`,
     {
       // Runs before the body is read.
-      onRequest: async (request: AddressedRequest, reply) => {
+      preParsing: async (request: AddressedRequest, reply, body) => {
         const connection = await findConnection(spec.source, request.params.address);
         if (!connection) return refuse(reply);
-        if (!limit.hit(`${connection.guildId}:${connection.source}`)) {
-          return reply.code(429).header('connection', 'close').send({ error: 'Too many requests' });
-        }
+        const key = `${connection.guildId}:${connection.source}`;
+        if (!requests.hit(key)) throw tooMany;
+        // Counted as it arrives, because a request can claim any size.
+        return metered(body, (size) => bytes.hit(key, size), tooMany);
       },
     },
     async (request: AddressedRequest, reply) => {

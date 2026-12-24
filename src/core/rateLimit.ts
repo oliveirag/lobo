@@ -1,20 +1,22 @@
-/** Allows `limit` hits per key in each window. In memory, which is enough for a single process. */
+/** Lets each key use up to `limit` in each window. In memory, which is enough for a single process. */
 export class RateLimit {
-  private readonly windows = new Map<string, { endsAt: number; hits: number }>();
+  private readonly windows = new Map<string, { endsAt: number; used: number }>();
 
   constructor(
     private readonly limit: number,
     private readonly windowMs: number,
   ) {}
 
-  /** Counts a hit. False once the key is over its limit, until its window ends. */
-  hit(key: string, now = Date.now()): boolean {
-    const current = this.windows.get(key);
+  /** False when `cost` doesn't fit in what the key has left until its window ends. */
+  hit(key: string, cost = 1): boolean {
+    const now = Date.now();
+    let current = this.windows.get(key);
     if (!current || now >= current.endsAt) {
-      this.windows.set(key, { endsAt: now + this.windowMs, hits: 1 });
-      return true;
+      current = { endsAt: now + this.windowMs, used: 0 };
+      this.windows.set(key, current);
     }
-    current.hits++;
-    return current.hits <= this.limit;
+    if (current.used + cost > this.limit) return false;
+    current.used += cost;
+    return true;
   }
 }

@@ -1,3 +1,4 @@
+import { Readable } from 'node:stream';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setModuleEnabled } from '../../../src/core/guildConfig.js';
 import { buildServer } from '../../../src/core/http.js';
@@ -6,6 +7,7 @@ import type { Env } from '../../../src/env.js';
 import { connect, type Webhook } from '../../../src/modules/dev/lib/connections.js';
 import { addFeed } from '../../../src/modules/dev/lib/feeds.js';
 import { signBody } from '../../../src/modules/dev/lib/signature.js';
+import { metered } from '../../../src/modules/dev/lib/webhook.js';
 import githubRoutes from '../../../src/modules/dev/routes/github.js';
 import jiraRoutes from '../../../src/modules/dev/routes/jira.js';
 import { resetDb } from '../../db.js';
@@ -256,5 +258,14 @@ describe('dev webhooks', () => {
       ['g1', 'jira:w1#0'],
       ['g2', 'jira:w1#0'],
     ]);
+  });
+});
+
+describe('metered', () => {
+  it('ends quietly when the limit runs out and nobody listens to the body anymore', async () => {
+    const body = metered(Readable.from([Buffer.from('x')]), () => false, new Error('Too many requests'));
+    // An unhandled stream error crashes the bot. Here it would also keep this from closing.
+    await new Promise((resolve) => body.on('close', resolve).resume());
+    expect(body.errored).toEqual(new Error('Too many requests'));
   });
 });
