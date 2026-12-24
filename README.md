@@ -63,7 +63,9 @@ Feeds start off in a new server: `/config modules enable module:dev`.
 3. To follow more repos, run `add` again. They all use the same URL and secret, and each one needs the webhook added on GitHub.
 
 `/config dev reconnect source:GitHub` gives you a new URL and secret. The old ones stop working right away, so use it if they leak
-or get lost, then update every repo.
+or get lost, then update every repo. If a server had GitHub feeds from before each server got its own webhook, run it once to connect them.
+
+Each server can receive 300 deliveries a minute, up to 5 MB each. GitHub doesn't resend what lobo refuses.
 
 If you host lobo yourself, this needs two variables. Without them GitHub can't be connected, and everything else works.
 

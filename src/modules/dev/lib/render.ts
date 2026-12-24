@@ -28,7 +28,6 @@ const COLOR: Partial<Record<DevEventKind, number>> = {
   'pr.approved': SUCCESS_COLOR,
 };
 
-
 export function renderEvent(event: FeedEvent): EmbedBuilder {
   const kind = event.kind as DevEventKind;
   const label = LABEL[kind] ?? event.kind;

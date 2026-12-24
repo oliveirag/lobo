@@ -4,8 +4,8 @@ import { info, ok } from '../../core/embeds.js';
 import { UserError } from '../../core/errors.js';
 import { log } from '../../core/log.js';
 import { prisma } from '../../db.js';
-import { connect, isConnected, type Webhook } from './lib/connections.js';
-import { SOURCE_LABEL, addFeed, canPost, describeFeeds, findFeed, listFeeds, removeFeed } from './lib/feeds.js';
+import { connect, isConnected, reconnect, reconnectCommand, type Webhook } from './lib/connections.js';
+import { SOURCE_LABEL, addFeed, canPost, describeFeeds, findFeed, listFeeds, removeFeed, requireRoomForFeed } from './lib/feeds.js';
 import { getFailureRole, mentionProblem, setFailureRole } from './lib/settings.js';
 import type { FeedSource } from './lib/types.js';
 
@@ -32,7 +32,7 @@ async function showWebhook(interaction: ChatInputCommandInteraction, intro: stri
   } catch (error) {
     // Discord's error carries the whole reply, secret included, so only its code can be logged.
     log.warn(`couldn't show a webhook secret to a manager (Discord error ${String((error as { code?: unknown }).code)})`);
-    throw new UserError("I couldn't show you the address and secret. Run `/config dev reconnect source:GitHub` to get new ones.");
+    throw new UserError(`I couldn't show you the address and secret. Run ${reconnectCommand('github')} to get new ones.`);
   }
 }
 
@@ -110,7 +110,7 @@ export default configSection({
       const follows = (source: FeedSource): boolean => feeds.some((f) => f.source === source);
       const lines = [describeFeeds(feeds)];
       if (follows('github') && !(await isConnected(env, guildId, 'github'))) {
-        lines.push("GitHub isn't connected, so nothing posts from it. Get its webhook with `/config dev reconnect source:GitHub`.");
+        lines.push(`GitHub isn't connected, so nothing posts from it. Get its webhook with ${reconnectCommand('github')}.`);
       }
       lines.push(`Failure ping: ${roleId ? `<@&${roleId}>` : 'off'}`);
       const embed = info(lines.join('\n\n'), 'Dev feeds');
@@ -122,7 +122,7 @@ export default configSection({
     const source = interaction.options.getString('source', true) as FeedSource;
     if (sub === 'reconnect') {
       const had = await isConnected(env, guildId, source);
-      const webhook = await connect(env, guildId, source, true);
+      const webhook = await reconnect(env, guildId, source);
       const intro = had
         ? 'This is the new GitHub webhook. The old one stopped working, so update it in every repo:'
         : 'Add this webhook to every repo this server follows:';
@@ -144,7 +144,10 @@ export default configSection({
     if (!canPost(channel.permissionsFor(interaction.client.user))) {
       throw new UserError(`I can't post in ${channel}. I need View Channel, Send Messages, and Embed Links there.`);
     }
-    if (source === 'github' && !((await findFeed(guildId, source, target)) && (await isConnected(env, guildId, source)))) {
+    const existing = await findFeed(guildId, source, target);
+    if (source === 'github' && !(existing && (await isConnected(env, guildId, source)))) {
+      // Before connecting, so a refused feed doesn't leave a connection nobody was shown.
+      if (!existing) await requireRoomForFeed(guildId);
       const webhook = await connect(env, guildId, source);
       const { key } = await addFeed(guildId, source, target, channel.id);
       await showWebhook(interaction, `GitHub **${key}** will post in ${channel} once you add its webhook:`, webhook);

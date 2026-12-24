@@ -3,8 +3,9 @@ import { inspect } from 'node:util';
 import { DiscordAPIError, PermissionFlagsBits } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/db.js';
+import type { Webhook } from '../src/modules/dev/lib/connections.js';
 import { signBody } from '../src/modules/dev/lib/signature.js';
-import { startBot, webhookIn, type TestBot, type Webhook } from './bot.js';
+import { startBot, webhookIn, type TestBot } from './bot.js';
 import { textOf, type FakeServer, type Payload } from './discord.js';
 
 describe('private GitHub feeds', () => {
@@ -34,6 +35,9 @@ describe('private GitHub feeds', () => {
     const hookB = await bot.followRepo(manager(b), 'o/r', devB);
     expect(hookA.url).not.toBe(hookB.url);
     expect(hookA.secret).not.toBe(hookB.secret);
+    for (const mixed of [{ url: hookA.url, secret: hookB.secret }, { url: hookB.url, secret: hookA.secret }]) {
+      expect((await bot.github(mixed, 'pull_request', mergedPr('Mixed'))).statusCode).toBe(401);
+    }
 
     expect((await bot.github(hookA, 'pull_request', mergedPr('Only for Alpha'))).statusCode).toBe(202);
     await bot.runDueJobs();
@@ -168,6 +172,8 @@ describe('private GitHub feeds', () => {
       return { status: res.statusCode, body: res.body, headers };
     };
     for (const answer of answers) expect(comparable(answer)).toEqual(comparable(badSignature));
+    expect(inspect(bot.logs)).toContain('FST_ERR_CTP_BODY_TOO_LARGE');
+    expect(inspect(bot.logs, { depth: null })).not.toContain(address(hook));
     await bot.runDueJobs();
     expect(a.channel('dev').sent).toEqual([]);
   });

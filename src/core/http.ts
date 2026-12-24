@@ -20,7 +20,7 @@ export function buildServer(opts?: ServerOptions): FastifyInstance {
   return app;
 }
 
-// GitHub caps webhook payloads at 25 MB. Fastify's default limit is 1 MB.
+// Room for a big Jira payload. Fastify's default limit is 1 MB.
 export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
 
 /** In this scope, JSON bodies arrive as raw Buffers so webhook signatures can be checked. */

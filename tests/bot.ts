@@ -12,6 +12,7 @@ import { log } from '../src/core/log.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import type { Registry } from '../src/core/types.js';
 import type { Env } from '../src/env.js';
+import type { Webhook } from '../src/modules/dev/lib/connections.js';
 import { signBody } from '../src/modules/dev/lib/signature.js';
 import { resetDb } from './db.js';
 import {
@@ -32,12 +33,6 @@ const ATLASSIAN = 'https://lobo-test.atlassian.net';
 const PUBLIC_URL = 'https://lobo.test';
 /** Made up, and only ever used here. */
 const ENCRYPTION_KEY = Buffer.alloc(32, 'test key ');
-
-/** What a manager pastes into GitHub. */
-export interface Webhook {
-  url: string;
-  secret: string;
-}
 
 /** Copies the address and secret out of lobo's reply, like a manager would. */
 export function webhookIn(reply: { text: string }): Webhook {

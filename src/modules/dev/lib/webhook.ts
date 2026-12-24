@@ -27,7 +27,7 @@ const BODY_LIMIT = 5 * 1024 * 1024;
 const MAX_DELIVERY_ID = 200;
 
 /** GitHub doesn't resend what it was refused, so this only has to stop a flood. */
-export const REQUESTS_PER_MINUTE = 300;
+const REQUESTS_PER_MINUTE = 300;
 
 function header(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name];
@@ -89,9 +89,12 @@ export function privateWebhook(app: FastifyInstance, spec: WebhookSpec, { env, l
     reply.code(401).header('connection', 'close').send({ error: 'Unknown address or wrong secret' });
 
   acceptRaw(app, BODY_LIMIT);
-  app.setErrorHandler<Error & { statusCode?: number }>((error, _request, reply) => {
-    // A body that is too big or cut short. Its signature was never checked.
-    if (error.statusCode && error.statusCode < 500) return refuse(reply);
+  app.setErrorHandler<Error & { statusCode?: number; code?: string }>((error, _request, reply) => {
+    // A body that is too big or cut short. Its signature was never checked, so only the log says why.
+    if (error.statusCode && error.statusCode < 500) {
+      log.warn(`${spec.source} webhook refused before its signature was checked: ${error.code ?? error.statusCode}`);
+      return refuse(reply);
+    }
     log.error(`${spec.source} webhook failed`, error);
     return reply.code(500).send({ error: 'Something went wrong' });
   });

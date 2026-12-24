@@ -19,10 +19,7 @@ interface Credentials {
 
 const owner = (guildId: string, source: string): string => `feed:${guildId}:${source}`;
 
-const unreadable = (source: FeedSource): UserError =>
-  new UserError(
-    `I can't read this server's saved ${SOURCE_LABEL[source]} secret anymore. Get a new one with \`/config dev reconnect source:${SOURCE_LABEL[source]}\`.`,
-  );
+export const reconnectCommand = (source: FeedSource): string => `\`/config dev reconnect source:${SOURCE_LABEL[source]}\``;
 
 function requireSetup(env: Env, source: FeedSource): { key: Buffer; publicUrl: string } {
   if (!env.encryptionKey || !env.publicUrl) {
@@ -41,8 +38,7 @@ function newConnection(key: Buffer, guildId: string, source: FeedSource) {
   return { addressHash: sha256(made.address), webhook: seal(key, owner(guildId, source), JSON.stringify(made)) };
 }
 
-/** The server's webhook for this source, made the first time. Pass `replace` to swap it for a new one. */
-export async function connect(env: Env, guildId: string, source: FeedSource, replace = false): Promise<Webhook> {
+async function save(env: Env, guildId: string, source: FeedSource, replace: boolean): Promise<Webhook> {
   const { key, publicUrl } = requireSetup(env, source);
   const fresh = newConnection(key, guildId, source);
   const connection = await prisma.feedConnection.upsert({
@@ -51,9 +47,17 @@ export async function connect(env: Env, guildId: string, source: FeedSource, rep
     update: replace ? fresh : {},
   });
   const saved = credentials(key, connection);
-  if (!saved) throw unreadable(source);
+  if (!saved) {
+    throw new UserError(`I can't read this server's saved ${SOURCE_LABEL[source]} secret anymore. Get a new one with ${reconnectCommand(source)}.`);
+  }
   return { url: `${publicUrl}/webhooks/${source}/${saved.address}`, secret: saved.secret };
 }
+
+/** The server's webhook for this source, made the first time. */
+export const connect = (env: Env, guildId: string, source: FeedSource): Promise<Webhook> => save(env, guildId, source, false);
+
+/** A new webhook for this source. The server's old address and secret stop working. */
+export const reconnect = (env: Env, guildId: string, source: FeedSource): Promise<Webhook> => save(env, guildId, source, true);
 
 /** Whether deliveries can get through: the server has a connection and lobo can still read its secret. */
 export async function isConnected(env: Env, guildId: string, source: FeedSource): Promise<boolean> {
