@@ -2,9 +2,9 @@ import { ChannelType, InteractionContextType, MessageFlags, PermissionFlagsBits,
 import { command } from '../../../core/define.js';
 import { info, ok } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
+import { editIn, sendTo } from '../../../core/post.js';
 import { prisma } from '../../../db.js';
 import { canPost } from '../../dev/lib/feeds.js';
-import { editIn, sendTo } from '../../sd/lib/post.js';
 import { assertAssignable, parseEmoji } from '../lib/assignable.js';
 import { addOption, createPanel, getPanel, removeOption, renderPanel, type PanelWithOptions } from '../lib/panels.js';
 

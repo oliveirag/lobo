@@ -2,7 +2,7 @@ import { InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommand
 import { command } from '../../../core/define.js';
 import { info, ok } from '../../../core/embeds.js';
 import { log } from '../../../core/log.js';
-import { editIn } from '../../sd/lib/post.js';
+import { editIn } from '../../../core/post.js';
 import { caseLine, editReason, getCase, renderCase, userCases } from '../lib/cases.js';
 
 export default command({

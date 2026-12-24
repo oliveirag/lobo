@@ -7,6 +7,7 @@ import {
   PermissionsBitField,
   RESTJSONErrorCodes,
   type APIEmbed,
+  type APIModalInteractionResponseCallbackData,
   type PermissionResolvable,
 } from 'discord.js';
 
@@ -310,6 +311,18 @@ export class FakeServer {
   readonly ownerId = snowflake();
   readonly channels = { cache: new Collection<string, FakeChannel>() };
   readonly roles = { cache: new Collection<string, FakeRole>() };
+  /** Discord's own event calendar. */
+  readonly scheduledEvents = {
+    cache: new Collection<string, { id: string; name: string }>(),
+    create: async ({ name }: { name: string }): Promise<{ id: string; name: string }> => {
+      const event = { id: snowflake(), name };
+      this.scheduledEvents.cache.set(event.id, event);
+      return event;
+    },
+    delete: async (id: string): Promise<void> => {
+      if (!this.scheduledEvents.cache.delete(id)) throw apiError(RESTJSONErrorCodes.UnknownGuildScheduledEvent);
+    },
+  };
   readonly members;
 
   constructor(
@@ -423,9 +436,11 @@ export class BotInteraction {
   deferred = false;
   private readonly answers: Payload[] = [];
   private deferredFlags: unknown;
+  /** For assertions: the form lobo opened, if any. */
+  modal: APIModalInteractionResponseCallbackData | null = null;
 
   constructor(
-    private readonly kind: 'command' | 'button',
+    private readonly kind: 'command' | 'button' | 'modal',
     readonly member: FakeMember,
     readonly channel: FakeChannel,
     readonly message: FakeMessage | null = null,
@@ -475,7 +490,7 @@ export class BotInteraction {
     return false;
   }
   isModalSubmit(): boolean {
-    return false;
+    return this.kind === 'modal';
   }
 
   /** Discord takes one first response per interaction. */
@@ -509,8 +524,9 @@ export class BotInteraction {
     this.replied = true;
     await this.message?.edit(payload);
   }
-  async showModal(): Promise<void> {
+  async showModal(modal: Jsonable): Promise<void> {
     this.first();
     this.replied = true;
+    this.modal = json(modal);
   }
 }

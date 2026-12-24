@@ -1,41 +1,48 @@
 import { prisma } from '../db.js';
+import type { ModuleMeta } from './types.js';
 
 // Single process, so an in-memory cache stays correct as long as writes go through here.
-const cache = new Map<string, Set<string>>();
+// Holds the read itself, so a choice saved while a read is on its way still lands on top of it.
+const cache = new Map<string, Promise<Map<string, boolean>>>();
 
-function parse(csv: string): Set<string> {
-  return new Set(
-    csv
-      .split(',')
-      .map((name) => name.trim())
-      .filter(Boolean),
-  );
+async function readChoices(guildId: string): Promise<Map<string, boolean>> {
+  const rows = await prisma.moduleChoice.findMany({ where: { guildId } });
+  return new Map(rows.map((row) => [row.module, row.enabled]));
 }
 
-export async function getDisabledModules(guildId: string): Promise<ReadonlySet<string>> {
-  const hit = cache.get(guildId);
-  if (hit) return hit;
-  const row = await prisma.guildConfig.findUnique({ where: { guildId } });
-  const disabled = parse(row?.disabledModules ?? '');
-  cache.set(guildId, disabled);
-  return disabled;
+/** What a server chose, on or off, by module name. Modules it never touched aren't in it. */
+async function getChoices(guildId: string): Promise<Map<string, boolean>> {
+  const reading = cache.get(guildId) ?? readChoices(guildId);
+  cache.set(guildId, reading);
+  try {
+    return await reading;
+  } catch (error) {
+    if (cache.get(guildId) === reading) cache.delete(guildId);
+    throw error;
+  }
 }
 
-export async function isModuleEnabled(guildId: string, module: string): Promise<boolean> {
-  return !(await getDisabledModules(guildId)).has(module);
+const isOn = (choices: ReadonlyMap<string, boolean>, module: ModuleMeta): boolean =>
+  choices.get(module.name) ?? !module.startsOff;
+
+export async function isModuleEnabled(guildId: string, module: ModuleMeta): Promise<boolean> {
+  return isOn(await getChoices(guildId), module);
+}
+
+/** The names of these modules that are off in this server. */
+export async function getDisabledModules(guildId: string, modules: readonly ModuleMeta[]): Promise<ReadonlySet<string>> {
+  const choices = await getChoices(guildId);
+  return new Set(modules.filter((m) => !isOn(choices, m)).map((m) => m.name));
 }
 
 export async function setModuleEnabled(guildId: string, module: string, enabled: boolean): Promise<void> {
-  const next = new Set(await getDisabledModules(guildId));
-  if (enabled) next.delete(module);
-  else next.add(module);
-  const disabledModules = [...next].sort().join(',');
-  await prisma.guildConfig.upsert({
-    where: { guildId },
-    create: { guildId, disabledModules },
-    update: { disabledModules },
+  await prisma.moduleChoice.upsert({
+    where: { guildId_module: { guildId, module } },
+    create: { guildId, module, enabled },
+    update: { enabled },
   });
-  cache.set(guildId, next);
+  // It's saved by now, so a read that fails is only a problem for whoever asked for it.
+  await cache.get(guildId)?.then((choices) => choices.set(module, enabled), () => {});
 }
 
 export function clearGuildConfigCache(): void {

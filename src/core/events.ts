@@ -1,7 +1,7 @@
 import type { Client } from 'discord.js';
 import { Guild } from 'discord.js';
 import type { Logger } from './log.js';
-import type { Registry } from './types.js';
+import type { ModuleMeta, Registry } from './types.js';
 
 interface MaybeGuildScoped {
   guildId?: unknown;
@@ -25,14 +25,14 @@ export function extractGuildId(args: readonly unknown[]): string | null {
 export function bindEvents(
   client: Pick<Client, 'on' | 'once'>,
   registry: Registry,
-  deps: { isModuleEnabled: (guildId: string, module: string) => Promise<boolean>; log: Logger },
+  deps: { isModuleEnabled: (guildId: string, module: ModuleMeta) => Promise<boolean>; log: Logger },
 ): void {
   for (const mod of registry.modules) {
     for (const handler of mod.events) {
       const listener = async (...args: unknown[]): Promise<void> => {
         try {
           const guildId = extractGuildId(args);
-          if (guildId && !mod.meta.alwaysOn && !(await deps.isModuleEnabled(guildId, mod.meta.name))) return;
+          if (guildId && !mod.meta.alwaysOn && !(await deps.isModuleEnabled(guildId, mod.meta))) return;
           await (handler.run as (...a: unknown[]) => unknown)(...args);
         } catch (error) {
           deps.log.error(`event ${handler.name} in ${mod.meta.name} failed`, error);

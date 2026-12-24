@@ -66,6 +66,7 @@ const mergedPr = {
 describe('dev webhooks', () => {
   beforeEach(async () => {
     await resetDb();
+    await setModuleEnabled('g1', 'dev', true);
     app = makeApp();
   });
   afterEach(async () => {

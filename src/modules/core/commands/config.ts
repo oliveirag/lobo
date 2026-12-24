@@ -37,7 +37,7 @@ export default command({
       return;
     }
 
-    const disabled = await getDisabledModules(guildId);
+    const disabled = await getDisabledModules(guildId, registry.modules.map((m) => m.meta));
     const view = buildConfigView(registry, disabled, await sectionSummaries(registry, guildId, disabled));
     await interaction.reply({ embeds: [view], flags: MessageFlags.Ephemeral });
   },

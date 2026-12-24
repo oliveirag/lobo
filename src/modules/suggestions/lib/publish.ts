@@ -1,6 +1,6 @@
 import type { Suggestion } from '@prisma/client';
 import type { Client } from 'discord.js';
-import { editIn } from '../../sd/lib/post.js';
+import { editIn } from '../../../core/post.js';
 import { ANONYMOUS, renderSuggestion, tally, type Author } from './suggestions.js';
 
 export async function authorOf(client: Client, s: Pick<Suggestion, 'authorId' | 'anonymous'>): Promise<Author> {

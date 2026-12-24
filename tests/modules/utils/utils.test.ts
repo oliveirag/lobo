@@ -25,7 +25,7 @@ import {
   reminderLine,
 } from '../../../src/modules/utils/lib/reminders.js';
 import { resetDb } from '../../db.js';
-import { apiError, embeds as embedsOf, fakeDiscord } from '../sd/fakes.js';
+import { apiError, embeds as embedsOf, fakeDiscord } from '../team/fakes.js';
 
 const G = 'g1';
 const embeds = (view: Pick<MessageCreateOptions, 'embeds'>) => embedsOf(view as { embeds?: EmbedBuilder[] });

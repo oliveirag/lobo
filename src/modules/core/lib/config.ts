@@ -5,9 +5,9 @@ import {
   type EmbedBuilder,
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
-import { UserError } from '../../../core/errors.js';
+import { UserError, moduleOff } from '../../../core/errors.js';
 import { setModuleEnabled } from '../../../core/guildConfig.js';
-import type { CommandContext, LoadedModule, Registry } from '../../../core/types.js';
+import type { CommandContext, LoadedModule, ModuleMeta, Registry } from '../../../core/types.js';
 
 // Built-in /config subcommands. A module with one of these names can't have a section.
 const RESERVED = new Set(['view', 'modules']);
@@ -63,13 +63,11 @@ export async function runConfigSection(
   ctx: CommandContext,
   guildId: string,
   group: string,
-  isEnabled: (guildId: string, module: string) => Promise<boolean>,
+  isEnabled: (guildId: string, module: ModuleMeta) => Promise<boolean>,
 ): Promise<void> {
   const mod = ctx.registry.modules.find((m) => m.meta.name === group);
   if (!mod?.config) throw new UserError(`There are no settings called ${group}.`);
-  if (!mod.meta.alwaysOn && !(await isEnabled(guildId, group))) {
-    throw new UserError(`${group} is off in this server. Turn it on with /config modules enable.`);
-  }
+  if (!mod.meta.alwaysOn && !(await isEnabled(guildId, mod.meta))) throw moduleOff(mod.meta);
   await mod.config.run(ctx);
 }
 

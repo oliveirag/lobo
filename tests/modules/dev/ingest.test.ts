@@ -1,4 +1,5 @@
 import { beforeEach, describe, expect, it } from 'vitest';
+import { setModuleEnabled } from '../../../src/core/guildConfig.js';
 import { prisma } from '../../../src/db.js';
 import { addFeed } from '../../../src/modules/dev/lib/feeds.js';
 import { ingest } from '../../../src/modules/dev/lib/ingest.js';
@@ -19,7 +20,10 @@ const event = (n: number): NormalizedEvent => ({
 });
 
 describe('ingest', () => {
-  beforeEach(resetDb);
+  beforeEach(async () => {
+    await resetDb();
+    await setModuleEnabled('g1', 'dev', true);
+  });
 
   it('survives a burst of concurrent deliveries while other writes run', async () => {
     await addFeed('g1', 'jira', 'SD', 'c1');

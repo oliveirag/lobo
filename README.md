@@ -39,7 +39,7 @@ export default command({
 });
 ```
 
-To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({ name, description })`. Put event handlers in `events/` and scheduled job handlers in `jobs/`.
+To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({ name, description })`. Add `startsOff: true` to keep it off until a server turns it on. Put event handlers in `events/` and scheduled job handlers in `jobs/`.
 
 ## Deploy (Railway)
 
@@ -58,16 +58,17 @@ The `dev` module posts PRs opened/merged, review requests, approvals and change 
    content type `application/json`, the same secret, and events: Pull requests, Pull request reviews, Workflow runs, Releases, Pushes.
 3. Jira: Settings → System → WebHooks → Create. URL `https://<your-railway-domain>/webhooks/jira`, the same
    secret, events: Issue created and Issue updated.
-4. In Discord: `/config dev add source:GitHub target:owner/repo channel:#dev`, and the same with `source:Jira target:SD`.
+4. In Discord: `/config modules enable module:dev` (feeds start off in a new server), then `/config dev add source:GitHub target:owner/repo channel:#dev`, and the same with `source:Jira target:APP`.
 
 To ping a role when a workflow fails: `/config dev failure-ping role:@Devs` (run it with no role to turn it off).
 
-Pushes to other branches are stored but not posted. Senior Design stats use them.
+Pushes to other branches are stored but not posted. Team tools stats use them.
 
-## Senior Design
+## Team tools
 
-The `sd` module runs the team: who's who, standups, meetings, deadlines, the Jira sprint, and progress stats.
-Stats come from the GitHub and Jira events above, so set those feeds up first.
+The `team` module is for a group working on a project: who's who, standups, meetings, deadlines, the Jira sprint, and
+progress stats. It starts off in a new server; turn it on with `/config modules enable module:team`. Stats come
+from the GitHub and Jira events above, so set those feeds up first.
 
 - `/team link github:<login> jira:<email or Jira profile link>`: everyone runs this once so their work counts.
   Managers can link others with `member:`. `/team list`, `/team unlink`.
@@ -82,7 +83,7 @@ Stats come from the GitHub and Jira events above, so set those feeds up first.
   today, blockers). The summary posts later and flags who's missing and who's blocked. `/standup off` stops it,
   `/standup open|close` runs today's by hand.
 
-Settings live in `/config sd`:
+Settings live in `/config team`:
 
 - `digest channel [day] [time]`: a weekly post of who did what and what's due. `digest-off` stops it.
 - `digest-ai enabled`: adds a short AI-written status paragraph on top of the digest (needs `GEMINI_API_KEY`).
@@ -101,7 +102,7 @@ default `gemini-2.5-flash`).
 
 - `/ask question`: answers in the channel. It reads the last 15 messages there for context.
 - @mention lobo in your message to talk to it. Replying to one of its messages without tagging it gets no answer.
-- In a server with Senior Design set up, it also sees the active sprint, deadlines, and recent GitHub/Jira activity.
+- It also sees the server's deadlines, and the active sprint and recent activity from its feeds.
 
 It's on in every channel. Turn it off in one with `/config ai channel #channel enabled:false` (threads follow
 their channel). `/config ai cooldown seconds` sets the per-person wait (default 20s, owners skip it).

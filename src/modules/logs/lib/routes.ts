@@ -1,8 +1,9 @@
 import type { Client, Message, MessageCreateOptions } from 'discord.js';
 import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { log } from '../../../core/log.js';
+import { isPermanent } from '../../../core/post.js';
 import { prisma } from '../../../db.js';
-import { isPermanent } from '../../sd/lib/post.js';
+import logs from '../index.js';
 
 export const LOG_KINDS = ['messages', 'members', 'roles', 'voice', 'modlog'] as const;
 export type LogKind = (typeof LOG_KINDS)[number];
@@ -91,7 +92,7 @@ export async function postLog(
   message: MessageCreateOptions,
 ): Promise<Message | null> {
   const channelId = (await getRoutes(guildId)).get(kind);
-  if (!channelId || !(await isModuleEnabled(guildId, 'logs'))) return null;
+  if (!channelId || !(await isModuleEnabled(guildId, logs))) return null;
   try {
     const channel = await client.channels.fetch(channelId);
     if (!channel?.isSendable()) return null;

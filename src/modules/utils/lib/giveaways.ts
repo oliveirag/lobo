@@ -9,10 +9,10 @@ import {
 } from 'discord.js';
 import { BRAND_COLOR } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
+import { editIn, sendTo } from '../../../core/post.js';
 import { scheduleJob } from '../../../core/scheduler.js';
 import { prisma } from '../../../db.js';
 import { shuffle, type Rng } from '../../fun/lib/random.js';
-import { editIn, sendTo } from '../../sd/lib/post.js';
 
 export const GA_PREFIX = 'ga:';
 export const JOB_GIVEAWAY_END = 'utils.giveaway.end';

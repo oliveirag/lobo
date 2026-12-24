@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { ApplicationCommandOptionType, Events, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
+import { ApplicationCommandOptionType, Events, PermissionFlagsBits, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
 import { vi } from 'vitest';
 import { Cooldowns } from '../src/core/cooldowns.js';
 import { handleCommand } from '../src/core/dispatch.js';
@@ -82,7 +82,7 @@ export class TestBot {
       const interaction = raw as Interaction;
       if (interaction.isChatInputCommand()) return handleCommand(interaction, deps);
     });
-    this.http = buildServer({ routes: registry.modules.flatMap((m) => m.routes), deps: { env, log, client: this.discord } });
+    this.http = buildServer({ routes: registry.modules.flatMap((m) => m.routes), deps: { env, log } });
   }
 
   private get discord(): Client {
@@ -105,6 +105,12 @@ export class TestBot {
     return server;
   }
 
+  /** Team tools and feeds start off, so tests that use them turn them on first. */
+  turnOn(server: FakeServer, module: 'dev' | 'team') {
+    const manager = server.member('mo', { permissions: PermissionFlagsBits.ManageGuild });
+    return this.command(manager, 'config modules enable', { module });
+  }
+
   user(name: string): FakeUser {
     return new FakeUser(this.client, name);
   }
@@ -124,6 +130,21 @@ export class TestBot {
   async click(member: FakeMember, button: FakeButton) {
     const interaction = Object.assign(new BotInteraction('button', member, button.message.channel, button.message), {
       customId: button.customId,
+    });
+    await this.client.emit(Events.InteractionCreate, interaction);
+    return interaction;
+  }
+
+  /** Sends a form lobo opened from a button on `message`. */
+  async submit(member: FakeMember, form: { customId: string; message: FakeMessage }, fields: Record<string, string>) {
+    const interaction = Object.assign(new BotInteraction('modal', member, form.message.channel, form.message), {
+      customId: form.customId,
+      fields: {
+        getTextInputValue: (id: string): string => {
+          if (!(id in fields)) throw new Error(`The form has no field ${id}`);
+          return fields[id]!;
+        },
+      },
     });
     await this.client.emit(Events.InteractionCreate, interaction);
     return interaction;
