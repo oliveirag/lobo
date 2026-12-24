@@ -61,7 +61,7 @@ describe('modules that start off', () => {
     const modules = await loadModules(fileURLToPath(new URL('../src/modules', import.meta.url)), null);
     const shown = [...buildRegistry(modules).commands.values()].map(({ command }) => JSON.stringify(command.data.toJSON()));
     shown.push((await bot.command(manager(a), 'config view')).text);
-    await bot.command(manager(a), 'config modules enable', { module: 'team' });
+    await bot.turnOn(a, 'team');
     for (const path of ['config view', 'config team show', 'help', 'team list', 'progress']) {
       shown.push((await bot.command(manager(a), path)).text);
     }
@@ -84,7 +84,7 @@ describe('modules that start off', () => {
   it('posts feeds only while the server has them on', async () => {
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
     for (const [server, channel] of [[a, devA], [b, devB]] as const) {
-      await bot.command(manager(server), 'config modules enable', { module: 'dev' });
+      await bot.turnOn(server, 'dev');
       await bot.command(manager(server), 'config dev add', { source: 'github', target: 'o/r', channel });
     }
     await bot.command(manager(b), 'config modules disable', { module: 'dev' });
@@ -113,7 +113,7 @@ describe('messages and jobs from when Team tools were called sd', () => {
     bot = await startBot();
     a = bot.server('Alpha');
     b = bot.server('Beta');
-    for (const server of [a, b]) await bot.command(manager(server), 'config modules enable', { module: 'team' });
+    for (const server of [a, b]) await bot.turnOn(server, 'team');
   });
   afterEach(() => bot.stop());
 

@@ -51,7 +51,7 @@ describe('two servers sharing one bot', () => {
   });
 
   it('posts a feed only in the server that connected it', async () => {
-    for (const server of [a, b]) await turnOn(bot, server, 'dev');
+    for (const server of [a, b]) await bot.turnOn(server, 'dev');
     const [dev, other] = [a.channel('dev'), b.channel('dev')];
     await bot.command(manager(a), 'config dev add', { source: 'github', target: 'o/r', channel: dev });
 
@@ -65,7 +65,7 @@ describe('two servers sharing one bot', () => {
   });
 
   it('posts a Jira feed too, and a repeated delivery only once', async () => {
-    for (const server of [a, b]) await turnOn(bot, server, 'dev');
+    for (const server of [a, b]) await bot.turnOn(server, 'dev');
     const [dev, other] = [a.channel('dev'), b.channel('dev')];
     await bot.command(manager(a), 'config dev add', { source: 'jira', target: 'SD', channel: dev });
     for (let i = 0; i < 2; i++) await bot.jira(createdIssue, { delivery: 'same' });
@@ -109,7 +109,7 @@ describe('two servers sharing one bot', () => {
   });
 
   it('can only post in the servers it is still in', async () => {
-    for (const server of [a, b]) await turnOn(bot, server, 'dev');
+    for (const server of [a, b]) await bot.turnOn(server, 'dev');
     const [devA, devB] = [a.channel('dev'), b.channel('dev')];
     for (const [server, channel] of [[a, devA], [b, devB]] as const) {
       await bot.command(manager(server), 'config dev add', { source: 'github', target: 'o/r', channel });
@@ -122,7 +122,7 @@ describe('two servers sharing one bot', () => {
   });
 
   it('reaches a server again once lobo is added back', async () => {
-    await turnOn(bot, a, 'dev');
+    await bot.turnOn(a, 'dev');
     const dev = a.channel('dev');
     await bot.command(manager(a), 'config dev add', { source: 'github', target: 'o/r', channel: dev });
     await bot.removedFrom(a);
@@ -133,7 +133,7 @@ describe('two servers sharing one bot', () => {
   });
 
   it('answers Atlassian requests from the test', async () => {
-    for (const server of [a, b]) await turnOn(bot, server, 'team');
+    for (const server of [a, b]) await bot.turnOn(server, 'team');
     bot.atlassian = (url) => {
       expect(url.searchParams.get('query')).toBe('ana@example.com');
       return Response.json([{ accountId: 'acc-ana', displayName: 'Ana', accountType: 'atlassian' }]);
@@ -156,7 +156,7 @@ describe('the test bot itself', () => {
   it('fails the test when a handler logs an error nobody expected', async () => {
     const bot = await startBot();
     const a = bot.server('Alpha');
-    await turnOn(bot, a, 'dev');
+    await bot.turnOn(a, 'dev');
     const dev = a.channel('dev');
     await bot.command(a.member('mia', { permissions: PermissionFlagsBits.ManageGuild }), 'config dev add', {
       source: 'github',
@@ -179,7 +179,7 @@ describe('the test bot itself', () => {
   it('runs jobs at the time it was given, so a repeating one moves on', async () => {
     const bot = await startBot();
     const a = bot.server('Alpha');
-    await turnOn(bot, a, 'team');
+    await bot.turnOn(a, 'team');
     const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
     await bot.command(mia, 'standup config', { channel: a.channel('team'), time: '10am' });
     const { runAt } = await prisma.job.findFirstOrThrow();
@@ -212,7 +212,7 @@ describe('the test bot itself', () => {
   it('fails the way Discord does for a deleted channel and a DM to a stranger', async () => {
     const bot = await startBot();
     const a = bot.server('Alpha');
-    await turnOn(bot, a, 'dev');
+    await bot.turnOn(a, 'dev');
     const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
     await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r', channel: a.channel('dev') });
     a.channels.cache.delete(a.channel('dev').id);
@@ -253,10 +253,6 @@ describe('the test bot itself', () => {
     await bot.stop();
   });
 });
-
-/** Team tools and feeds start off, so tests that use them turn them on first. */
-const turnOn = (bot: TestBot, server: FakeServer, module: 'dev' | 'team') =>
-  bot.command(server.member('mo', { permissions: PermissionFlagsBits.ManageGuild }), 'config modules enable', { module });
 
 const panelNumber = (text: string): number => Number(/Panel #(\d+)/.exec(text)![1]);
 

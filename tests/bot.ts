@@ -1,5 +1,5 @@
 import { fileURLToPath } from 'node:url';
-import { ApplicationCommandOptionType, Events, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
+import { ApplicationCommandOptionType, Events, PermissionFlagsBits, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
 import { vi } from 'vitest';
 import { Cooldowns } from '../src/core/cooldowns.js';
 import { handleCommand } from '../src/core/dispatch.js';
@@ -103,6 +103,12 @@ export class TestBot {
     this.client.servers.push(server);
     this.client.guilds.cache.set(server.id, server);
     return server;
+  }
+
+  /** Team tools and feeds start off, so tests that use them turn them on first. */
+  turnOn(server: FakeServer, module: 'dev' | 'team') {
+    const manager = server.member('mo', { permissions: PermissionFlagsBits.ManageGuild });
+    return this.command(manager, 'config modules enable', { module });
   }
 
   user(name: string): FakeUser {

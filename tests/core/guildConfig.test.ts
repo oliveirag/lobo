@@ -9,14 +9,14 @@ import {
 import { resetDb } from '../db.js';
 
 const levels = { name: 'levels', description: '' };
-const startsOff = { name: 'quiet', description: '', startsOff: true };
+const quiet = { name: 'quiet', description: '', startsOff: true };
 
 describe('guildConfig', () => {
   beforeEach(resetDb);
 
   it('uses each module’s default for an unknown guild without saving anything', async () => {
     expect(await isModuleEnabled('g1', levels)).toBe(true);
-    expect(await isModuleEnabled('g1', startsOff)).toBe(false);
+    expect(await isModuleEnabled('g1', quiet)).toBe(false);
     expect(await prisma.moduleChoice.count()).toBe(0);
   });
 
@@ -24,7 +24,7 @@ describe('guildConfig', () => {
     await setModuleEnabled('g1', 'levels', false);
     clearGuildConfigCache();
     expect(await isModuleEnabled('g1', levels)).toBe(false);
-    expect([...(await getDisabledModules('g1', [levels, startsOff]))]).toEqual(['levels', 'quiet']);
+    expect([...(await getDisabledModules('g1', [levels, quiet]))]).toEqual(['levels', 'quiet']);
   });
 
   it('re-enables a module', async () => {
@@ -44,6 +44,6 @@ describe('guildConfig', () => {
     await setModuleEnabled('g2', 'quiet', false);
     clearGuildConfigCache();
     expect(await isModuleEnabled('g1', { ...levels, startsOff: true })).toBe(true);
-    expect(await isModuleEnabled('g2', { ...startsOff, startsOff: false })).toBe(false);
+    expect(await isModuleEnabled('g2', { ...quiet, startsOff: false })).toBe(false);
   });
 });
