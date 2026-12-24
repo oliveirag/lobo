@@ -2,16 +2,24 @@ import { prisma } from '../db.js';
 import type { ModuleMeta } from './types.js';
 
 // Single process, so an in-memory cache stays correct as long as writes go through here.
-const cache = new Map<string, Map<string, boolean>>();
+// Holds the read itself, so a choice saved while a read is on its way still lands on top of it.
+const cache = new Map<string, Promise<Map<string, boolean>>>();
+
+async function readChoices(guildId: string): Promise<Map<string, boolean>> {
+  const rows = await prisma.moduleChoice.findMany({ where: { guildId } });
+  return new Map(rows.map((row) => [row.module, row.enabled]));
+}
 
 /** What a server chose, on or off, by module name. Modules it never touched aren't in it. */
-async function getChoices(guildId: string): Promise<ReadonlyMap<string, boolean>> {
-  const hit = cache.get(guildId);
-  if (hit) return hit;
-  const rows = await prisma.moduleChoice.findMany({ where: { guildId } });
-  const choices = new Map(rows.map((row) => [row.module, row.enabled]));
-  cache.set(guildId, choices);
-  return choices;
+async function getChoices(guildId: string): Promise<Map<string, boolean>> {
+  const reading = cache.get(guildId) ?? readChoices(guildId);
+  cache.set(guildId, reading);
+  try {
+    return await reading;
+  } catch (error) {
+    if (cache.get(guildId) === reading) cache.delete(guildId);
+    throw error;
+  }
 }
 
 const isOn = (choices: ReadonlyMap<string, boolean>, module: ModuleMeta): boolean =>
@@ -33,7 +41,8 @@ export async function setModuleEnabled(guildId: string, module: string, enabled:
     create: { guildId, module, enabled },
     update: { enabled },
   });
-  cache.get(guildId)?.set(module, enabled);
+  // It's saved by now, so a read that fails is only a problem for whoever asked for it.
+  await cache.get(guildId)?.then((choices) => choices.set(module, enabled), () => {});
 }
 
 export function clearGuildConfigCache(): void {

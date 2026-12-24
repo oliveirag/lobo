@@ -15,7 +15,8 @@ model GuildConfig {
   updatedAt       DateTime @updatedAt
 }
 
-// Modules a guild turned on or off itself. No row means the module's own default.
+// Whether a module is on or off in a guild: its own choice, or kept on for its data when this table was added.
+// No row means the module's own default.
 model ModuleChoice {
   guildId String
   module  String
