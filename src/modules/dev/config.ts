@@ -132,7 +132,7 @@ export default configSection({
     if (sub === 'remove') {
       const key = await removeFeed(guildId, source, target);
       await interaction.reply({
-        embeds: [ok(`${SOURCE_LABEL[source]} **${key}** won't post here anymore.`)],
+        embeds: [ok([`${SOURCE_LABEL[source]} **${key}** won't post here anymore.`, INSTRUCTIONS[source].removed].filter(Boolean).join(' '))],
         flags: MessageFlags.Ephemeral,
       });
       return;

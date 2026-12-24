@@ -7,6 +7,9 @@ import type { FeedSource } from './types.js';
 export const SOURCE_LABEL: Record<FeedSource, string> = { github: 'GitHub', jira: 'Jira' };
 export const MAX_FEEDS_PER_GUILD = 25;
 
+/** Longer than any real repo or project. Looking up a key of a few megabytes would hold up every server. */
+const MAX_KEY = 200;
+
 const GITHUB_REPO = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
 /** Real keys are around 10 characters. The limit keeps a full list of them within one Discord message. */
 const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,99}$/;
@@ -68,6 +71,7 @@ export function listFeeds(guildId: string): Promise<DevFeed[]> {
 
 /** Where a server wants a repo or project posted. Null when it doesn't follow it. */
 export async function feedChannel(guildId: string, source: FeedSource, key: string): Promise<string | null> {
+  if (key.length > MAX_KEY) return null;
   const feed = await prisma.devFeed.findUnique({ where: { guildId_source_key: { guildId, source, key } } });
   return feed?.channelId ?? null;
 }

@@ -68,10 +68,10 @@ Each server has its own webhook address and secret for GitHub, and another for J
 **Jira.** You need to be a Jira admin, or have one add the webhook for you.
 
 1. `/config dev add source:Jira target:APP channel:#dev`. lobo replies privately with a URL, a secret, and the steps.
-2. In Jira: Settings → System → WebHooks → create one with that URL and secret, the JQL filter from the reply,
-   and events: Issue created, Issue updated.
+2. In Jira: Settings → System → WebHooks → create one named after your server, with that URL and secret, the JQL filter from the
+   reply, and events: Issue created, Issue updated. Leave any webhook that belongs to another server alone.
 3. Create or move an issue to check that it posts. Jira doesn't send a test.
-4. To follow more projects, run `add` again, then update the filter in Jira. One webhook covers them all.
+4. To follow more projects, run `add` again, then update the filter in Jira. One webhook covers them all. Update it after a `remove` too.
    Lost the URL or secret? Run `add` for the same project and channel to see them again.
 
 `/config dev reconnect` with `source:GitHub` or `source:Jira` gives you a new URL and secret. The old ones stop working right

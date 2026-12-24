@@ -89,7 +89,8 @@ describe('private Jira feeds', () => {
     expect((await bot.command(manager(b), 'config dev list')).text).not.toContain('APP');
 
     const other = await bot.followProject(manager(b), 'APP', b.channel('dev'));
-    await bot.command(mia, 'config dev remove', { source: 'jira', target: 'APP' });
+    const removed = await bot.command(mia, 'config dev remove', { source: 'jira', target: 'APP' });
+    expect(removed.text).toContain("take it out of the webhook's JQL filter");
     expect((await bot.command(mia, 'config dev list')).text).not.toContain('APP');
     expect((await bot.jira(hook, created('Gone'))).json()).toMatchObject({ stored: 0 });
     expect((await bot.jira(other, created('Still here'))).json()).toMatchObject({ stored: 1 });
@@ -118,6 +119,8 @@ describe('private Jira feeds', () => {
       expect(added.text).toContain(step);
     }
     expect(added.text).not.toMatch(/github|repo/i);
+    // Another server's webhook can be in the same Jira, and pasting over that one would cut it off.
+    expect(added.text).toContain("edit this server's if it already has one");
     const hook = webhookIn(added);
 
     const moved = await bot.command(mia, 'config dev add', { source: 'jira', target: 'APP', channel: news });
@@ -283,6 +286,23 @@ describe('private Jira feeds', () => {
     const fields = Array.from({ length: 500 }, (_, i) => ({ field: `Field ${i}`, fromString: null, toString: 'x' }));
     const real = updated('Real', [...fields, { field: 'status', fromString: 'To Do', toString: 'Done' }, { field: 'assignee', toString: 'Ana' }]);
     expect((await bot.jira(hook, real)).json()).toMatchObject({ stored: 2 });
+  });
+
+  it('does not keep other servers waiting while one sends a huge project key', async () => {
+    const hook = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+    const other = await bot.followProject(manager(b), 'APP', b.channel('dev'));
+    // Each of these becomes three characters in upper case, which made the key slow to look up for every change.
+    const key = 'ΐ'.repeat(2_400_000);
+    const changes = Array.from({ length: 10 }, () => ({ field: 'status', fromString: 'To Do', toString: 'Done' }));
+    const huge = { ...updated('Huge', changes), issue: { ...issue('Huge', 'APP'), fields: { ...issue('Huge', 'APP').fields, project: { key } } } };
+
+    const flood = bot.jira(hook, huge);
+    await new Promise((resolve) => setTimeout(resolve, 100));
+    const start = performance.now();
+    expect((await bot.jira(other, created('Fine'))).json()).toMatchObject({ stored: 1 });
+    // It takes a few milliseconds, and took several seconds before.
+    expect(performance.now() - start).toBeLessThan(1_500);
+    expect((await flood).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
   });
 
   it('posts a move even next to a change it can’t read', async () => {

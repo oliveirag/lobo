@@ -8,6 +8,8 @@ export interface Instructions {
   steps(keys: string[]): string[];
   scope: string;
   added(key: string, channel: string): string;
+  /** What to do at the source once a feed is removed. */
+  removed?: string;
   /** After a reconnect. */
   replaced: string;
   /** After a reconnect in a server that follows nothing yet. */
@@ -36,7 +38,7 @@ export const INSTRUCTIONS: Record<FeedSource, Instructions> = {
   jira: {
     urlName: 'URL',
     steps: (keys) => [
-      "1. In Jira, open Settings → System → WebHooks. Only a Jira admin can. Create a webhook, or edit mine if it's already there.",
+      "1. In Jira, open Settings → System → WebHooks. Only a Jira admin can, so ask one if that isn't you. Create a webhook named after this server, or edit this server's if it already has one.",
       '2. Paste the URL and the secret from below.',
       `3. Set the JQL filter to ${jiraFilter(keys)}, so Jira doesn't send me your other projects.`,
       '4. Under Issue, pick only created and updated.',
@@ -44,6 +46,7 @@ export const INSTRUCTIONS: Record<FeedSource, Instructions> = {
     ],
     scope: 'One webhook in Jira covers every project this server follows.',
     added: (key, channel) => `Jira **${key}** posts in ${channel} once this server's webhook in Jira has the filter from step 3:`,
+    removed: "Also take it out of the webhook's JQL filter, or turn the webhook off if it was the only project, so Jira stops sending it to me.",
     replaced: "This is the server's new Jira webhook. Any earlier one from me stopped working, so replace its URL and secret:",
     replacedButUnused:
       "This is the server's new Jira webhook. It doesn't follow any projects yet, so run `/config dev add` for each one too:",
