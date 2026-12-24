@@ -19,7 +19,7 @@ log.info(`Loaded modules: ${registry.modules.map((m) => m.meta.name).join(', ')}
 if (skipped.length > 0) log.warn(`Skipped modules (not in ENABLED_MODULES): ${skipped.join(', ')}`);
 
 if (!env.encryptionKey || !env.publicUrl) {
-  log.warn("Servers can't connect GitHub: ENCRYPTION_KEY or PUBLIC_URL is missing or malformed");
+  log.warn("Servers can't connect GitHub or Jira: ENCRYPTION_KEY or PUBLIC_URL is missing or malformed");
 }
 
 const client = new Client({

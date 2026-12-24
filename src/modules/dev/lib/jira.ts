@@ -3,6 +3,23 @@ import type { NormalizedEvent } from './types.js';
 
 const person = z.object({ accountId: z.string(), displayName: z.string() });
 
+/** An update changes each field once, so a real one stays below this. Without a limit, one request could hold up every server. */
+const MAX_CHANGES = 10;
+
+/** Every JavaScript object already has a `toString`, so an item sent without one has to say so. */
+const change = z.preprocess(
+  (item) => ({ toString: null, ...(item as object) }),
+  z.object({ field: z.enum(['status', 'assignee']), fromString: z.string().nullish(), toString: z.string().nullish() }),
+);
+
+/** The changes lobo posts. The rest are skipped before they are checked, because there can be any number of them. */
+function postedChanges(items: unknown[]): z.infer<typeof change>[] {
+  return items
+    .filter((item) => ['status', 'assignee'].includes((item as { field?: string } | null)?.field ?? ''))
+    .slice(0, MAX_CHANGES)
+    .flatMap((item) => change.safeParse(item).data ?? []);
+}
+
 const issueEvent = z.object({
   webhookEvent: z.string(),
   user: person.nullish(),
@@ -16,11 +33,7 @@ const issueEvent = z.object({
       status: z.object({ name: z.string(), statusCategory: z.object({ key: z.string() }).nullish() }).nullish(),
     }),
   }),
-  changelog: z
-    .object({
-      items: z.array(z.object({ field: z.string(), fromString: z.string().nullish(), toString: z.string().nullish() })),
-    })
-    .nullish(),
+  changelog: z.object({ items: z.custom<unknown[]>(Array.isArray) }).nullish(),
 });
 
 function browseUrl(self: string, issueKey: string): string | null {
@@ -53,7 +66,7 @@ export function normalizeJira(payload: unknown): NormalizedEvent[] {
   if (webhookEvent !== 'jira:issue_updated') return [];
 
   const events: NormalizedEvent[] = [];
-  for (const item of changelog?.items ?? []) {
+  for (const item of postedChanges(changelog?.items ?? [])) {
     if (item.field === 'status') {
       const done = issue.fields.status?.statusCategory?.key === 'done';
       events.push({
@@ -61,7 +74,7 @@ export function normalizeJira(payload: unknown): NormalizedEvent[] {
         kind: done ? 'issue.done' : 'issue.transitioned',
         detail: `${item.fromString ?? '?'} → ${item.toString ?? '?'}`,
       });
-    } else if (item.field === 'assignee') {
+    } else {
       events.push({ ...common, kind: 'issue.assigned', detail: item.toString ? `Assigned to ${item.toString}` : 'Unassigned' });
     }
   }

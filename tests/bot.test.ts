@@ -67,8 +67,8 @@ describe('two servers sharing one bot', () => {
   it('posts a Jira feed too, and a repeated delivery only once', async () => {
     for (const server of [a, b]) await bot.turnOn(server, 'dev');
     const [dev, other] = [a.channel('dev'), b.channel('dev')];
-    await bot.command(manager(a), 'config dev add', { source: 'jira', target: 'SD', channel: dev });
-    for (let i = 0; i < 2; i++) await bot.jira(createdIssue, { delivery: 'same' });
+    const hook = await bot.followProject(manager(a), 'SD', dev);
+    for (let i = 0; i < 2; i++) await bot.jira(hook, createdIssue, { delivery: 'same' });
     await bot.runDueJobs();
     expect(dev.sent.map((m) => m.text)).toEqual([expect.stringContaining('SD-1 Write tests')]);
     expect(other.sent).toEqual([]);
@@ -78,7 +78,8 @@ describe('two servers sharing one bot', () => {
     await bot.turnOn(a, 'dev');
     const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
     expect((await bot.github({ ...hook, secret: 'wrong' }, 'pull_request', mergedPr)).statusCode).toBe(401);
-    expect((await bot.jira(createdIssue, { secret: 'wrong' })).statusCode).toBe(401);
+    const jiraHook = await bot.followProject(manager(a), 'SD', a.channel('dev'));
+    expect((await bot.jira({ ...jiraHook, secret: 'wrong' }, createdIssue)).statusCode).toBe(401);
   });
 
   it('greets and says goodbye only in the server someone joins or leaves', async () => {

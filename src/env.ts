@@ -10,7 +10,6 @@ const schema = z.object({
   OWNER_IDS: z.string().default(''),
   ENCRYPTION_KEY: z.string().optional(),
   PUBLIC_URL: z.string().optional(),
-  JIRA_WEBHOOK_SECRET: z.string().optional(),
   JIRA_BASE_URL: z.string().optional(),
   JIRA_EMAIL: z.string().optional(),
   JIRA_API_TOKEN: z.string().optional(),
@@ -32,7 +31,6 @@ export interface Env {
   encryptionKey?: Buffer;
   /** Where the internet reaches lobo, like "https://lobo.example". */
   publicUrl?: string;
-  jiraWebhookSecret?: string;
   /** Read-only Jira REST access for /sprint and /team link. All three or none. */
   jira?: { baseUrl: string; email: string; token: string };
   /** Gemini access for the AI module. Unset means AI replies are off. */
@@ -116,7 +114,6 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
     isProduction: e.NODE_ENV === 'production',
     encryptionKey: encryptionKey(e.ENCRYPTION_KEY),
     publicUrl: publicUrl(e.PUBLIC_URL),
-    jiraWebhookSecret: e.JIRA_WEBHOOK_SECRET || undefined,
     jira: jiraAccess(e.JIRA_BASE_URL, e.JIRA_EMAIL, e.JIRA_API_TOKEN),
     gemini: parseGemini({ GEMINI_API_KEY: e.GEMINI_API_KEY, GEMINI_MODEL: e.GEMINI_MODEL }),
   };

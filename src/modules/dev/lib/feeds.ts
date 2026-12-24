@@ -7,8 +7,12 @@ import type { FeedSource } from './types.js';
 export const SOURCE_LABEL: Record<FeedSource, string> = { github: 'GitHub', jira: 'Jira' };
 export const MAX_FEEDS_PER_GUILD = 25;
 
+/** Longer than any real repo or project. Looking up a key of a few megabytes would hold up every server. */
+const MAX_KEY = 200;
+
 const GITHUB_REPO = /^[a-z0-9_.-]+\/[a-z0-9_.-]+$/;
-const JIRA_PROJECT = /^[A-Z][A-Z0-9_]+$/;
+/** Real keys are around 10 characters. The limit keeps a full list of them within one Discord message. */
+const JIRA_PROJECT = /^[A-Z][A-Z0-9_]{1,99}$/;
 
 /** Pulls "owner/repo" out of whatever got pasted: a URL, an SSH remote, Discord's <link>, or plain text. */
 function githubRepo(raw: string): string {
@@ -45,18 +49,13 @@ export async function requireRoomForFeed(guildId: string): Promise<void> {
   }
 }
 
-export async function addFeed(
-  guildId: string,
-  source: FeedSource,
-  target: string,
-  channelId: string,
-): Promise<{ key: string; moved: boolean }> {
+/** Follows a repo or project, or moves it to another channel. Returns its name as GitHub or Jira sends it. */
+export async function addFeed(guildId: string, source: FeedSource, target: string, channelId: string): Promise<string> {
   const key = normalizeTarget(source, target);
-  const existing = await findFeed(guildId, source, target);
-  if (!existing) await requireRoomForFeed(guildId);
+  if (!(await findFeed(guildId, source, target))) await requireRoomForFeed(guildId);
   const where = { guildId_source_key: { guildId, source, key } };
   await prisma.devFeed.upsert({ where, create: { guildId, source, key, channelId }, update: { channelId } });
-  return { key, moved: existing !== null && existing.channelId !== channelId };
+  return key;
 }
 
 export async function removeFeed(guildId: string, source: FeedSource, target: string): Promise<string> {
@@ -70,9 +69,11 @@ export function listFeeds(guildId: string): Promise<DevFeed[]> {
   return prisma.devFeed.findMany({ where: { guildId }, orderBy: [{ source: 'asc' }, { key: 'asc' }] });
 }
 
-/** Who follows a repo or project and where they want it. Pass `guildId` to ask about one server. */
-export function feedTargets(source: FeedSource, key: string, guildId?: string): Promise<{ guildId: string; channelId: string }[]> {
-  return prisma.devFeed.findMany({ where: { source, key, guildId }, select: { guildId: true, channelId: true } });
+/** Where a server wants a repo or project posted. Null when it doesn't follow it. */
+export async function feedChannel(guildId: string, source: FeedSource, key: string): Promise<string | null> {
+  if (key.length > MAX_KEY) return null;
+  const feed = await prisma.devFeed.findUnique({ where: { guildId_source_key: { guildId, source, key } } });
+  return feed?.channelId ?? null;
 }
 
 export async function removeFeedsForChannel(channelId: string): Promise<number> {

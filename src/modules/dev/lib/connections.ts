@@ -6,7 +6,7 @@ import type { Env } from '../../../env.js';
 import { SOURCE_LABEL } from './feeds.js';
 import type { FeedSource } from './types.js';
 
-/** What a manager pastes into GitHub. */
+/** What a manager pastes into GitHub or Jira. */
 export interface Webhook {
   url: string;
   secret: string;
@@ -21,10 +21,15 @@ const owner = (guildId: string, source: string): string => `feed:${guildId}:${so
 
 export const reconnectCommand = (source: FeedSource): string => `\`/config dev reconnect source:${SOURCE_LABEL[source]}\``;
 
+const unavailable = (source: FeedSource): string =>
+  `Connecting ${SOURCE_LABEL[source]} isn't available right now. Whoever runs me needs to finish setting it up.`;
+
+/** What a manager can do about a source that isn't connected. */
+export const howToConnect = (env: Env, source: FeedSource): string =>
+  env.encryptionKey && env.publicUrl ? `Get its webhook with ${reconnectCommand(source)}.` : unavailable(source);
+
 function requireSetup(env: Env, source: FeedSource): { key: Buffer; publicUrl: string } {
-  if (!env.encryptionKey || !env.publicUrl) {
-    throw new UserError(`Connecting ${SOURCE_LABEL[source]} isn't available right now. Whoever runs me needs to finish setting it up.`);
-  }
+  if (!env.encryptionKey || !env.publicUrl) throw new UserError(unavailable(source));
   return { key: env.encryptionKey, publicUrl: env.publicUrl };
 }
 

@@ -7,7 +7,7 @@ import {
   addFeed,
   canPost,
   describeFeeds,
-  feedTargets,
+  feedChannel,
   listFeeds,
   normalizeTarget,
   removeFeed,
@@ -54,8 +54,8 @@ describe('feeds', () => {
   beforeEach(resetDb);
 
   it('adds a feed and moves it when added again with another channel', async () => {
-    expect(await addFeed('g1', 'github', 'Owner/Repo', 'c1')).toEqual({ key: 'owner/repo', moved: false });
-    expect(await addFeed('g1', 'github', 'owner/repo', 'c2')).toEqual({ key: 'owner/repo', moved: true });
+    expect(await addFeed('g1', 'github', 'Owner/Repo', 'c1')).toBe('owner/repo');
+    expect(await addFeed('g1', 'github', 'owner/repo', 'c2')).toBe('owner/repo');
     const feeds = await listFeeds('g1');
     expect(feeds).toHaveLength(1);
     expect(feeds[0]!.channelId).toBe('c2');
@@ -65,7 +65,7 @@ describe('feeds', () => {
     for (let i = 0; i < MAX_FEEDS_PER_GUILD; i++) await addFeed('g1', 'jira', `P${i}`, 'c1');
     await expect(addFeed('g1', 'jira', 'NEW', 'c1')).rejects.toThrow(/already has 25 feeds/);
     // Re-pointing an existing feed still works at the cap.
-    await expect(addFeed('g1', 'jira', 'P0', 'c2')).resolves.toEqual({ key: 'P0', moved: true });
+    await expect(addFeed('g1', 'jira', 'P0', 'c2')).resolves.toBe('P0');
   });
 
   it('removes a feed and complains about missing ones', async () => {
@@ -74,15 +74,12 @@ describe('feeds', () => {
     await expect(removeFeed('g1', 'jira', 'SD')).rejects.toThrow(/No Jira feed for SD/);
   });
 
-  it('finds every guild subscribed to a key', async () => {
+  it('finds where one server wants a repo or project', async () => {
     await addFeed('g1', 'github', 'o/r', 'c1');
     await addFeed('g2', 'github', 'o/r', 'c2');
-    await addFeed('g2', 'jira', 'SD', 'c3');
-    const targets = await feedTargets('github', 'o/r');
-    expect(targets.sort((a, b) => a.guildId.localeCompare(b.guildId))).toEqual([
-      { guildId: 'g1', channelId: 'c1' },
-      { guildId: 'g2', channelId: 'c2' },
-    ]);
+    expect(await feedChannel('g2', 'github', 'o/r')).toBe('c2');
+    expect(await feedChannel('g3', 'github', 'o/r')).toBeNull();
+    expect(await feedChannel('g1', 'jira', 'o/r')).toBeNull();
   });
 
   it('removes every feed pointing at a channel', async () => {

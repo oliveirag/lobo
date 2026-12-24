@@ -20,17 +20,6 @@ export function buildServer(opts?: ServerOptions): FastifyInstance {
   return app;
 }
 
-// Room for a big Jira payload. Fastify's default limit is 1 MB.
-export const WEBHOOK_BODY_LIMIT = 25 * 1024 * 1024;
-
-/** In this scope, JSON bodies arrive as raw Buffers so webhook signatures can be checked. */
-export function acceptRawJson(app: FastifyInstance, bodyLimit = WEBHOOK_BODY_LIMIT): void {
-  app.removeContentTypeParser(['application/json']);
-  app.addContentTypeParser('application/json', { parseAs: 'buffer', bodyLimit }, (_req, body, done) => {
-    done(null, body);
-  });
-}
-
 /** In this scope, every body arrives as a raw Buffer whatever its type, so it can be checked before anything reads it. */
 export function acceptRaw(app: FastifyInstance, bodyLimit: number): void {
   app.removeAllContentTypeParsers();

@@ -55,7 +55,9 @@ The `dev` module posts PRs opened/merged, review requests, approvals and change 
 
 Feeds start off in a new server: `/config modules enable module:dev`.
 
-**GitHub.** Each server has its own webhook address and secret, so it only ever sees what was sent to it.
+Each server has its own webhook address and secret for GitHub, and another for Jira, so it only ever sees what was sent to it.
+
+**GitHub.**
 
 1. `/config dev add source:GitHub target:owner/repo channel:#dev`. lobo replies privately with a payload URL, a secret, and the steps.
 2. On GitHub: repo Settings → Webhooks → Add webhook, with that URL and secret, content type `application/json`,
@@ -63,22 +65,26 @@ Feeds start off in a new server: `/config modules enable module:dev`.
 3. To follow more repos, run `add` again. They all use the same URL and secret, and each one needs the webhook added on GitHub.
    Lost them? Run `add` for the same repo and channel to see them again.
 
-`/config dev reconnect source:GitHub` gives you a new URL and secret. The old ones stop working right away, so use it if they leak,
-then update every repo. If a server had GitHub feeds from before each server got its own webhook, run it once to connect them.
+**Jira.** You need to be a Jira admin, or have one add the webhook for you.
 
-Each server can receive 300 deliveries a minute, up to 5 MB each and 30 MB together. GitHub doesn't resend what lobo refuses.
+1. `/config dev add source:Jira target:APP channel:#dev`. lobo replies privately with a URL, a secret, and the steps.
+2. In Jira: Settings → System → WebHooks → create one named after your server, with that URL and secret, the JQL filter from the
+   reply, and events: Issue created, Issue updated. Leave any webhook that belongs to another server alone.
+3. Create or move an issue to check that it posts. Jira doesn't send a test.
+4. To follow more projects, run `add` again, then update the filter in Jira. One webhook covers them all. Update it after a `remove` too.
+   Lost the URL or secret? Run `add` for the same project and channel to see them again.
 
-If you host lobo yourself, this needs two variables. Without them GitHub can't be connected, and everything else works.
+`/config dev reconnect` with `source:GitHub` or `source:Jira` gives you a new URL and secret. The old ones stop working right
+away, so use it if they leak, then update every repo, or the webhook in Jira. If a server had feeds from before each server
+got its own webhook, run it once for each source to connect them.
+
+Each server can receive 300 deliveries a minute from each source, up to 5 MB each and 30 MB together. GitHub doesn't resend what
+lobo refuses. Jira resends only when lobo is busy or broken, up to five times, minutes apart.
+
+If you host lobo yourself, this needs two variables. Without them GitHub and Jira can't be connected, and everything else works.
 
 - `ENCRYPTION_KEY`: 64 hex characters from `openssl rand -hex 32`. It encrypts the saved secrets. If you lose or change it, every server has to reconnect.
 - `PUBLIC_URL`: where the internet reaches lobo, like `https://<your-railway-domain>`.
-
-**Jira.** Still one webhook for the whole bot.
-
-1. Set `JIRA_WEBHOOK_SECRET` to a long random string (`openssl rand -hex 32`).
-2. In Jira: Settings → System → WebHooks → Create. URL `https://<your-railway-domain>/webhooks/jira`, the same
-   secret, events: Issue created and Issue updated.
-3. `/config dev add source:Jira target:APP channel:#dev`.
 
 To ping a role when a workflow fails: `/config dev failure-ping role:@Devs` (run it with no role to turn it off).
 
