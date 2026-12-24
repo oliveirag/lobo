@@ -3,6 +3,12 @@ import type { NormalizedEvent } from './types.js';
 
 const person = z.object({ accountId: z.string(), displayName: z.string() });
 
+/** Every JavaScript object already has a `toString`, so an item sent without one has to say so. */
+const changedItem = z.preprocess(
+  (item) => (typeof item === 'object' && item !== null ? { toString: null, ...item } : item),
+  z.object({ field: z.string(), fromString: z.string().nullish(), toString: z.string().nullish() }),
+);
+
 const issueEvent = z.object({
   webhookEvent: z.string(),
   user: person.nullish(),
@@ -16,11 +22,7 @@ const issueEvent = z.object({
       status: z.object({ name: z.string(), statusCategory: z.object({ key: z.string() }).nullish() }).nullish(),
     }),
   }),
-  changelog: z
-    .object({
-      items: z.array(z.object({ field: z.string(), fromString: z.string().nullish(), toString: z.string().nullish() })),
-    })
-    .nullish(),
+  changelog: z.object({ items: z.array(changedItem) }).nullish(),
 });
 
 function browseUrl(self: string, issueKey: string): string | null {

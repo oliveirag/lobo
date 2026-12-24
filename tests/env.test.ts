@@ -17,7 +17,6 @@ describe('parseEnv', () => {
       isProduction: false,
       encryptionKey: undefined,
       publicUrl: undefined,
-      jiraWebhookSecret: undefined,
     });
   });
 
@@ -36,11 +35,6 @@ describe('parseEnv', () => {
 
   it('names missing required vars', () => {
     expect(() => parseEnv({})).toThrow(/DISCORD_TOKEN.*DISCORD_CLIENT_ID/);
-  });
-
-  it('reads the Jira webhook secret and treats an empty one as unset', () => {
-    expect(parseEnv({ ...base, JIRA_WEBHOOK_SECRET: 'jira' }).jiraWebhookSecret).toBe('jira');
-    expect(parseEnv({ ...base, JIRA_WEBHOOK_SECRET: '' }).jiraWebhookSecret).toBeUndefined();
   });
 
   it('reads the encryption key, and starts without it when it is missing or malformed', () => {

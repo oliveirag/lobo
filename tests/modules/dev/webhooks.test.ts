@@ -3,7 +3,6 @@ import { afterEach, beforeEach, describe, expect, it } from 'vitest';
 import { setModuleEnabled } from '../../../src/core/guildConfig.js';
 import { buildServer } from '../../../src/core/http.js';
 import { prisma } from '../../../src/db.js';
-import type { Env } from '../../../src/env.js';
 import { connect, type Webhook } from '../../../src/modules/dev/lib/connections.js';
 import { addFeed } from '../../../src/modules/dev/lib/feeds.js';
 import { signBody } from '../../../src/modules/dev/lib/signature.js';
@@ -13,15 +12,14 @@ import jiraRoutes from '../../../src/modules/dev/routes/jira.js';
 import { resetDb } from '../../db.js';
 import { silentLog, testEnv } from '../../helpers.js';
 
-const JIRA = 'jira-secret';
-const env = testEnv({ jiraWebhookSecret: JIRA, encryptionKey: Buffer.alloc(32, 'test key'), publicUrl: 'https://lobo.test' });
+const env = testEnv({ encryptionKey: Buffer.alloc(32, 'test key'), publicUrl: 'https://lobo.test' });
 
-const makeApp = (overrides: Partial<Env> = {}) =>
-  buildServer({ routes: [githubRoutes, jiraRoutes], deps: { env: { ...env, ...overrides }, log: silentLog() } });
+const makeApp = () => buildServer({ routes: [githubRoutes, jiraRoutes], deps: { env, log: silentLog() } });
 
 let app = makeApp();
-/** g1's own GitHub webhook. */
+/** g1's own webhooks. */
 let hook: Webhook;
+let jiraHook: Webhook;
 const path = () => new URL(hook.url).pathname;
 
 function github(event: string, delivery: string, payload: unknown, secret = hook.secret) {
@@ -43,12 +41,12 @@ function jira(identifier: string, payload: unknown) {
   const body = JSON.stringify(payload);
   return app.inject({
     method: 'POST',
-    url: '/webhooks/jira',
+    url: new URL(jiraHook.url).pathname,
     payload: body,
     headers: {
       'content-type': 'application/json',
       'x-atlassian-webhook-identifier': identifier,
-      'x-hub-signature': signBody(JIRA, body),
+      'x-hub-signature': signBody(jiraHook.secret, body),
     },
   });
 }
@@ -72,6 +70,7 @@ describe('dev webhooks', () => {
     await resetDb();
     await setModuleEnabled('g1', 'dev', true);
     hook = await connect(env, 'g1', 'github');
+    jiraHook = await connect(env, 'g1', 'jira');
     app = makeApp();
   });
   afterEach(async () => {
@@ -137,12 +136,6 @@ describe('dev webhooks', () => {
     const res = await github('pull_request', 'd1', mergedPr, 'wrong');
     expect(res.statusCode).toBe(401);
     expect(await prisma.feedEvent.count()).toBe(0);
-  });
-
-  it('answers 503 for Jira when its secret is unset', async () => {
-    await app.close();
-    app = makeApp({ jiraWebhookSecret: undefined });
-    expect((await jira('w1', {})).statusCode).toBe(503);
   });
 
   it('rejects non-JSON bodies', async () => {
@@ -236,27 +229,6 @@ describe('dev webhooks', () => {
     expect(kinds).toEqual([
       ['jira:w1#0', 'issue.done'],
       ['jira:w1#1', 'issue.assigned'],
-    ]);
-  });
-
-  it('stores a Jira event once for each server that follows the project', async () => {
-    const issue = {
-      webhookEvent: 'jira:issue_created',
-      issue: { key: 'SD-1', self: 'https://team.atlassian.net/1', fields: { summary: 'x', project: { key: 'SD' } } },
-    };
-    expect((await jira('w0', issue)).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
-    await addFeed('g1', 'jira', 'SD', 'c1');
-    expect((await jira('w1', issue)).json()).toEqual({ duplicate: false, stored: 1, queued: 1 });
-
-    // g2 starts following, so sending it again reaches only g2.
-    await addFeed('g2', 'jira', 'SD', 'c2');
-    await setModuleEnabled('g2', 'dev', true);
-    expect((await jira('w1', issue)).json()).toEqual({ duplicate: false, stored: 1, queued: 1 });
-    expect((await jira('w1', issue)).json()).toMatchObject({ duplicate: true });
-    const stored = await prisma.feedEvent.findMany({ orderBy: { id: 'asc' } });
-    expect(stored.map((e) => [e.guildId, e.deliveryId])).toEqual([
-      ['g1', 'jira:w1#0'],
-      ['g2', 'jira:w1#0'],
     ]);
   });
 });

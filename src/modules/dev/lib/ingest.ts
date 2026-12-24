@@ -3,7 +3,7 @@ import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { scheduleJob } from '../../../core/scheduler.js';
 import { prisma } from '../../../db.js';
 import dev from '../index.js';
-import { feedTargets } from './feeds.js';
+import { feedChannel } from './feeds.js';
 import { MAX_DETAIL, MAX_TITLE, clip } from './text.js';
 import { NOTIFY_KINDS, type NormalizedEvent } from './types.js';
 
@@ -17,9 +17,9 @@ export interface NotifyPayload {
 export interface Delivery {
   /** "<source>:<header id>". Each event is stored as "<id>#<index>". */
   id: string;
-  /** Set when the request came to this server's own webhook, so no other server gets it. */
-  guildId?: string;
-  bodyHash?: string;
+  /** The server whose webhook it came to. No other server gets it. */
+  guildId: string;
+  bodyHash: string;
 }
 
 export interface IngestResult {
@@ -38,7 +38,7 @@ function serialized<T>(fn: () => Promise<T>): Promise<T> {
   return run;
 }
 
-/** Stores a delivery's events for each server that follows them and queues their posts, all or nothing. */
+/** Stores the events its server follows and queues their posts, all or nothing. */
 export function ingest(delivery: Delivery, events: NormalizedEvent[], now = new Date()): Promise<IngestResult> {
   if (events.length === 0) return Promise.resolve({ duplicate: false, stored: 0, queued: 0 });
   return serialized(() => ingestNow(delivery, events, now));
@@ -58,7 +58,6 @@ async function promoteFix(guildId: string, e: NormalizedEvent): Promise<Normaliz
 }
 
 interface Incoming {
-  guildId: string;
   deliveryId: string;
   event: NormalizedEvent;
   /** Null when it's stored but not posted. */
@@ -82,50 +81,41 @@ function trimmed(e: NormalizedEvent): NormalizedEvent {
   };
 }
 
-/** One entry per event and server that follows it. */
-async function forFollowers(delivery: Delivery, events: NormalizedEvent[]): Promise<Incoming[]> {
+/** The events its server follows. */
+async function followed({ id, guildId }: Delivery, events: NormalizedEvent[]): Promise<Incoming[]> {
   const incoming: Incoming[] = [];
   for (const [i, e] of events.map(trimmed).entries()) {
-    for (const { guildId, channelId } of await feedTargets(e.source, e.key, delivery.guildId)) {
-      const event = await promoteFix(guildId, e);
-      const posts = NOTIFY_KINDS.has(event.kind) && (await isModuleEnabled(guildId, dev));
-      incoming.push({ guildId, deliveryId: `${delivery.id}#${i}`, event, channelId: posts ? channelId : null });
-    }
+    const channelId = await feedChannel(guildId, e.source, e.key);
+    if (channelId === null) continue;
+    const event = await promoteFix(guildId, e);
+    const posts = NOTIFY_KINDS.has(event.kind) && (await isModuleEnabled(guildId, dev));
+    incoming.push({ deliveryId: `${id}#${i}`, event, channelId: posts ? channelId : null });
   }
   return incoming;
 }
 
-/** The servers that already have this delivery, by its id or by the exact same body. */
-async function alreadyStored(delivery: Delivery, incoming: Incoming[]): Promise<Set<string>> {
-  const rows = await prisma.feedEvent.findMany({
-    where: {
-      guildId: { in: incoming.map((e) => e.guildId) },
-      OR: [
-        { deliveryId: { in: incoming.map((e) => e.deliveryId) } },
-        ...(delivery.bodyHash ? [{ bodyHash: delivery.bodyHash }] : []),
-      ],
-    },
-    select: { guildId: true },
-  });
-  return new Set(rows.map((row) => row.guildId));
+/** Whether its server already has this delivery, by its id or by the exact same body. */
+async function alreadyStored({ guildId, bodyHash }: Delivery, incoming: Incoming[]): Promise<boolean> {
+  const deliveryId = { in: incoming.map((e) => e.deliveryId) };
+  return (await prisma.feedEvent.findFirst({ where: { guildId, OR: [{ deliveryId }, { bodyHash }] }, select: { id: true } })) !== null;
 }
 
 async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Date): Promise<IngestResult> {
+  const { guildId, bodyHash } = delivery;
   // Everything is read before the transaction: there is one connection, and a transaction holds it.
-  const incoming = await forFollowers(delivery, events);
-  const done = await alreadyStored(delivery, incoming);
-  const fresh = incoming.filter((e) => !done.has(e.guildId));
-  if (fresh.length === 0) return { duplicate: incoming.length > 0, stored: 0, queued: 0 };
+  const incoming = await followed(delivery, events);
+  if (incoming.length === 0) return { duplicate: false, stored: 0, queued: 0 };
+  if (await alreadyStored(delivery, incoming)) return { duplicate: true, stored: 0, queued: 0 };
 
   try {
     return await prisma.$transaction(async (tx) => {
       let queued = 0;
-      for (const { guildId, deliveryId, event, channelId } of fresh) {
+      for (const { deliveryId, event, channelId } of incoming) {
         const row = await tx.feedEvent.create({
           data: {
             guildId,
             deliveryId,
-            bodyHash: delivery.bodyHash,
+            bodyHash,
             source: event.source,
             kind: event.kind,
             key: event.key,
@@ -143,7 +133,7 @@ async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Dat
         await scheduleJob(NOTIFY_JOB, now, payload, guildId, tx);
         queued++;
       }
-      return { duplicate: false, stored: fresh.length, queued };
+      return { duplicate: false, stored: incoming.length, queued };
     });
   } catch (error) {
     // Two copies of the same delivery raced past the check above.

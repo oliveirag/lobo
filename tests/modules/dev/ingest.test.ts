@@ -27,7 +27,7 @@ describe('ingest', () => {
 
   it('survives a burst of concurrent deliveries while other writes run', async () => {
     await addFeed('g1', 'jira', 'SD', 'c1');
-    const deliveries = Array.from({ length: 30 }, (_, i) => ingest({ id: `jira:burst-${i}` }, [event(i)]));
+    const deliveries = Array.from({ length: 30 }, (_, i) => ingest({ id: `jira:burst-${i}`, guildId: 'g1', bodyHash: `hash-${i}` }, [event(i)]));
     const otherWrites = Array.from({ length: 20 }, () =>
       prisma.job.create({ data: { type: 'other.write', runAt: new Date(), payload: 'null' } }),
     );

@@ -437,7 +437,7 @@ describe('private GitHub feeds', () => {
 });
 
 describe('without the encryption key or the public address', () => {
-  it.each(['encryptionKey', 'publicUrl'] as const)('can’t connect GitHub without %s, and everything else works', async (missing) => {
+  it.each(['encryptionKey', 'publicUrl'] as const)('can’t connect GitHub or Jira without %s, and everything else works', async (missing) => {
     const bot = await startBot({ [missing]: undefined });
     const a = bot.server('Alpha');
     await bot.turnOn(a, 'dev');
@@ -445,13 +445,19 @@ describe('without the encryption key or the public address', () => {
     for (const reply of [
       await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r', channel: dev }),
       await bot.command(mia, 'config dev reconnect', { source: 'github' }),
+      await bot.command(mia, 'config dev add', { source: 'jira', target: 'APP', channel: dev }),
+      await bot.command(mia, 'config dev reconnect', { source: 'jira' }),
     ]) {
       expect(reply.text).toMatch(/isn't available right now/);
       expect(reply.ephemeral).toBe(true);
     }
     expect((await bot.command(mia, 'config dev list')).text).toContain('No feeds yet');
-    await bot.command(mia, 'config dev add', { source: 'jira', target: 'APP', channel: dev });
-    expect((await bot.command(mia, 'config dev list')).text).toContain('Jira **APP**');
+    // Feeds from before still show, without a command that can't work.
+    await prisma.devFeed.create({ data: { guildId: a.id, source: 'jira', key: 'APP', channelId: dev.id } });
+    const list = (await bot.command(mia, 'config dev list')).text;
+    expect(list).toContain('Jira **APP**');
+    expect(list).toMatch(/Connecting Jira isn't available right now/);
+    expect(list).not.toContain('reconnect');
     expect((await bot.command(a.member('ana'), 'coinflip')).text).toMatch(/heads|tails/i);
     await bot.stop();
   });
@@ -472,8 +478,10 @@ describe('without the encryption key or the public address', () => {
       await prisma.devFeed.create({ data: { guildId: a.id, source: 'github', key: 'o/r', channelId: a.channel('dev').id } });
       const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
       expect((await bot.github(hook, 'pull_request', mergedPr('x'))).statusCode).toBe(401);
-      expect((await bot.command(mia, 'config dev list')).text).toContain('/config dev reconnect source:GitHub');
-      if (encryptionKey) {
+      const list = (await bot.command(mia, 'config dev list')).text;
+      if (!encryptionKey) expect(list).not.toContain('reconnect');
+      else {
+        expect(list).toContain('/config dev reconnect source:GitHub');
         const add = await bot.command(mia, 'config dev add', { source: 'github', target: 'o/r', channel: a.channel('dev') });
         expect(add.text).toContain('/config dev reconnect source:GitHub');
         const fresh = webhookIn(await bot.command(mia, 'config dev reconnect', { source: 'github' }));

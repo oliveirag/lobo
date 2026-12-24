@@ -36,7 +36,7 @@ const ENCRYPTION_KEY = Buffer.alloc(32, 'test key ');
 
 /** Copies the address and secret out of lobo's reply, like a manager would. */
 export function webhookIn(reply: { text: string }): Webhook {
-  const [, url] = /^Payload URL\n```\n(\S+)\n```$/m.exec(reply.text) ?? [];
+  const [, url] = /^(?:Payload )?URL\n```\n(\S+)\n```$/m.exec(reply.text) ?? [];
   const [, secret] = /^Secret\n```\n(\S+)\n```$/m.exec(reply.text) ?? [];
   if (!url || !secret) throw new Error(`No webhook address and secret in: ${reply.text}`);
   return { url, secret };
@@ -58,7 +58,6 @@ export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
       ownerIds: [],
       encryptionKey: ENCRYPTION_KEY,
       publicUrl: PUBLIC_URL,
-      jiraWebhookSecret: 'jira-secret',
       jira: { baseUrl: ATLASSIAN, email: 'lobo@example.com', token: 'token' },
       ...overrides,
     }),
@@ -209,6 +208,11 @@ export class TestBot {
     return webhookIn(await this.command(member, 'config dev add', { source: 'github', target, channel }));
   }
 
+  /** Follows a Jira project, and returns the webhook lobo gave the manager for it. */
+  async followProject(member: FakeMember, target: string, channel: FakeChannel): Promise<Webhook> {
+    return webhookIn(await this.command(member, 'config dev add', { source: 'jira', target, channel }));
+  }
+
   /** Sends a GitHub delivery to a webhook, signed with its secret. `delivery` defaults to a new one each time. */
   github(webhook: Webhook, event: string, payload: unknown, opts: { delivery?: string } = {}) {
     return this.webhook(webhook.url, payload, (body) => ({
@@ -217,11 +221,11 @@ export class TestBot {
       'x-hub-signature-256': signBody(webhook.secret, body),
     }));
   }
-  /** Sends a signed Jira webhook. */
-  jira(payload: unknown, opts: { secret?: string; delivery?: string } = {}) {
-    return this.webhook('/webhooks/jira', payload, (body) => ({
+  /** Sends a Jira delivery to a webhook, signed with its secret. `delivery` defaults to a new one each time. */
+  jira(webhook: Webhook, payload: unknown, opts: { delivery?: string } = {}) {
+    return this.webhook(webhook.url, payload, (body) => ({
       'x-atlassian-webhook-identifier': opts.delivery ?? `delivery-${++this.deliveries}`,
-      'x-hub-signature': signBody(opts.secret ?? this.env.jiraWebhookSecret!, body),
+      'x-hub-signature': signBody(webhook.secret, body),
     }));
   }
   private webhook(url: string, payload: unknown, headers: (body: string) => Record<string, string>) {

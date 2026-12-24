@@ -19,15 +19,15 @@ export interface WebhookSpec {
 }
 
 /**
- * Any server's manager holds a valid secret, and JSON takes many times its size in memory. GitHub can send up to
- * 25 MB, but what lobo reads stays far below this.
+ * Any server's manager holds a valid secret, and JSON takes many times its size in memory. GitHub and Jira can send
+ * up to 25 MB, but what lobo reads stays far below this.
  */
 const BODY_LIMIT = 5 * 1024 * 1024;
 
-/** GitHub sends a 36-character id. */
+/** GitHub sends a 36-character id. Jira doesn't say how long its own can get. */
 const MAX_DELIVERY_ID = 200;
 
-/** GitHub doesn't resend what it was refused, so this only has to stop a flood. */
+/** GitHub doesn't resend what it was refused, and Jira waits minutes, so this only has to stop a flood. */
 const REQUESTS_PER_MINUTE = 300;
 
 /** Reading a big body holds up every other server, so there's a limit on the total too. Most deliveries are under 50 KB. */
@@ -45,7 +45,7 @@ async function store(
   reply: FastifyReply,
   body: Buffer,
   log: Logger,
-  from: Pick<Delivery, 'guildId' | 'bodyHash'> = {},
+  from: Pick<Delivery, 'guildId' | 'bodyHash'>,
 ) {
   const delivery = header(request, spec.deliveryHeader);
   if (!delivery) return reply.code(400).send({ error: `Missing ${spec.deliveryHeader}` });
@@ -68,18 +68,6 @@ async function store(
     log.error(`${spec.source} webhook ${delivery} failed`, error);
     return reply.code(500).send({ error: 'Could not store the event' });
   }
-}
-
-/** One address and secret for the whole bot. Only Jira still uses this. */
-export function sharedWebhook(spec: WebhookSpec, secret: string | undefined, log: Logger) {
-  return async (request: FastifyRequest, reply: FastifyReply) => {
-    if (!secret) return reply.code(503).send({ error: `${spec.source} webhooks are not configured` });
-    if (!Buffer.isBuffer(request.body)) return reply.code(415).send({ error: 'Send the webhook as application/json' });
-    if (!verifySignature(secret, request.body, header(request, spec.signatureHeader))) {
-      return reply.code(401).send({ error: 'Bad signature' });
-    }
-    return store(spec, request, reply, request.body, log);
-  };
 }
 
 /** The same body, cut off with `error` as soon as `allowed` says no to a piece of it. */
