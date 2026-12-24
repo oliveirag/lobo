@@ -1,10 +1,10 @@
 import type { Env } from '../../../env.js';
 import { log } from '../../../core/log.js';
 import { prisma } from '../../../db.js';
-import { upcomingWithin } from '../../sd/lib/deadlines.js';
-import { activeSprint, type SprintSnapshot } from '../../sd/lib/jiraApi.js';
-import { sprintSummaryLine } from '../../sd/lib/sprint.js';
-import { feedKeys } from '../../sd/lib/stats.js';
+import { upcomingWithin } from '../../team/lib/deadlines.js';
+import { activeSprint, type SprintSnapshot } from '../../team/lib/jiraApi.js';
+import { sprintSummaryLine } from '../../team/lib/sprint.js';
+import { feedKeys } from '../../team/lib/stats.js';
 
 export const HISTORY_LIMIT = 15;
 const HISTORY_CHARS = 4_000;
@@ -44,7 +44,7 @@ export function buildPrompt(history: readonly ChatLine[], asker: string, questio
 export type SprintLoader = (jira: NonNullable<Env['jira']>, project: string) => Promise<SprintSnapshot | null>;
 
 /**
- * A short, read-only view of the Senior Design project for the AI: sprint, deadlines, recent dev activity.
+ * A short, read-only view of the team's project for the AI: sprint, deadlines, recent dev activity.
  * Null when the server doesn't track anything. Each part is best-effort.
  */
 export async function projectSnapshot(

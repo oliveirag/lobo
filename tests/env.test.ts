@@ -21,8 +21,8 @@ describe('parseEnv', () => {
   });
 
   it('splits and trims list vars', () => {
-    const env = parseEnv({ ...base, ENABLED_MODULES: ' core, sd ,', OWNER_IDS: '1,2' });
-    expect(env.enabledModules).toEqual(['core', 'sd']);
+    const env = parseEnv({ ...base, ENABLED_MODULES: ' core, team ,', OWNER_IDS: '1,2' });
+    expect(env.enabledModules).toEqual(['core', 'team']);
     expect(env.ownerIds).toEqual(['1', '2']);
   });
 

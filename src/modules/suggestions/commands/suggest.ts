@@ -3,8 +3,8 @@ import { command } from '../../../core/define.js';
 import { ok } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
+import { sendTo } from '../../../core/post.js';
 import { prisma } from '../../../db.js';
-import { sendTo } from '../../sd/lib/post.js';
 import { createSuggestion, renderSuggestion } from '../lib/suggestions.js';
 
 export default command({

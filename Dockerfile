@@ -16,5 +16,7 @@ COPY --from=build /app/package.json ./
 COPY --from=build /app/node_modules ./node_modules
 COPY --from=build /app/prisma ./prisma
 COPY --from=build /app/dist ./dist
+# Prisma refuses to start again after a migration was cut off. This one is safe to rerun, so clear that first.
+# It fails when there is nothing to clear, which is fine.
 # exec so node receives SIGTERM from Railway directly.
-CMD ["sh", "-c", "npx prisma migrate deploy && (node dist/deploy.js || echo 'command deploy failed, starting anyway') && exec node dist/index.js"]
+CMD ["sh", "-c", "npx prisma migrate resolve --rolled-back 20261223231500_module_choices >/dev/null 2>&1; npx prisma migrate deploy && (node dist/deploy.js || echo 'command deploy failed, starting anyway') && exec node dist/index.js"]

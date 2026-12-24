@@ -21,7 +21,7 @@ import { hierarchyProblem } from '../../../src/modules/mod/lib/checks.js';
 import { formatDuration, parseDuration } from '../../../src/modules/mod/lib/duration.js';
 import { escalationFor, updateModSettings } from '../../../src/modules/mod/lib/settings.js';
 import { resetDb } from '../../db.js';
-import { fakeDiscord } from '../sd/fakes.js';
+import { fakeDiscord } from '../team/fakes.js';
 
 const G = 'g1';
 

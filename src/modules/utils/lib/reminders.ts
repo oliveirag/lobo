@@ -2,9 +2,9 @@ import type { Reminder } from '@prisma/client';
 import { RESTJSONErrorCodes, type Client } from 'discord.js';
 import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
+import { sendTo } from '../../../core/post.js';
 import { scheduleJob } from '../../../core/scheduler.js';
 import { prisma } from '../../../db.js';
-import { sendTo } from '../../sd/lib/post.js';
 
 export const JOB_REMIND = 'utils.remind';
 export const MAX_ACTIVE = 25;

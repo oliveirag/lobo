@@ -1,6 +1,6 @@
 import { Events, type GuildMember, type PartialGuildMember } from 'discord.js';
 import { event } from '../../../core/define.js';
-import { sendTo } from '../../sd/lib/post.js';
+import { sendTo } from '../../../core/post.js';
 import { DEFAULT_LEAVE, getWelcome, greeting } from '../lib/greet.js';
 
 export default event({

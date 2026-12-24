@@ -2,17 +2,17 @@ import type { ChatInputCommandInteraction } from 'discord.js';
 import type { Env } from '../env.js';
 import type { Cooldowns } from './cooldowns.js';
 import { err } from './embeds.js';
-import { UserError, reportError } from './errors.js';
+import { UserError, moduleOff, reportError } from './errors.js';
 import type { Logger } from './log.js';
 import { checkAccess } from './perms.js';
 import { respond } from './reply.js';
-import type { Registry } from './types.js';
+import type { ModuleMeta, Registry } from './types.js';
 
 export interface DispatchDeps {
   registry: Registry;
   env: Env;
   cooldowns: Cooldowns;
-  isModuleEnabled: (guildId: string, module: string) => Promise<boolean>;
+  isModuleEnabled: (guildId: string, module: ModuleMeta) => Promise<boolean>;
   log: Logger;
 }
 
@@ -27,8 +27,8 @@ export async function handleCommand(interaction: ChatInputCommandInteraction, de
 
   try {
     const guildId = interaction.inGuild() ? interaction.guildId : null;
-    if (guildId && !module.alwaysOn && !(await deps.isModuleEnabled(guildId, module.name))) {
-      throw new UserError(`The ${module.name} module is disabled in this server.`);
+    if (guildId && !module.alwaysOn && !(await deps.isModuleEnabled(guildId, module))) {
+      throw moduleOff(module);
     }
 
     const denied = checkAccess(command, {

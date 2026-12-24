@@ -25,11 +25,11 @@ function githubRepo(raw: string): string {
 export function normalizeTarget(source: FeedSource, raw: string): string {
   if (source === 'github') {
     const key = githubRepo(raw);
-    if (!GITHUB_REPO.test(key)) throw new UserError('Use the repo as owner/name, like sducf/zaklang.');
+    if (!GITHUB_REPO.test(key)) throw new UserError('Use the repo as owner/name, like octocat/hello-world.');
     return key;
   }
   const key = raw.trim().toUpperCase();
-  if (!JIRA_PROJECT.test(key)) throw new UserError('Use the Jira project key, like SD.');
+  if (!JIRA_PROJECT.test(key)) throw new UserError('Use the Jira project key, like APP.');
   return key;
 }
 

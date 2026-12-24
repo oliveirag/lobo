@@ -2,6 +2,7 @@ import { Prisma } from '@prisma/client';
 import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { scheduleJob } from '../../../core/scheduler.js';
 import { prisma } from '../../../db.js';
+import dev from '../index.js';
 import { feedTargets } from './feeds.js';
 import { NOTIFY_KINDS, type NormalizedEvent } from './types.js';
 
@@ -68,7 +69,7 @@ async function ingestNow(deliveryId: string, incoming: NormalizedEvent[], now: D
     if (!NOTIFY_KINDS.has(e.kind) || targets.has(mapKey)) continue;
     const enabled: Target[] = [];
     for (const target of await feedTargets(e.source, e.key)) {
-      if (await isModuleEnabled(target.guildId, 'dev')) enabled.push(target);
+      if (await isModuleEnabled(target.guildId, dev)) enabled.push(target);
     }
     targets.set(mapKey, enabled);
   }

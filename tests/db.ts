@@ -37,5 +37,6 @@ export async function resetDb(): Promise<void> {
   await prisma.devFeed.deleteMany();
   await prisma.devSettings.deleteMany();
   await prisma.guildConfig.deleteMany();
+  await prisma.moduleChoice.deleteMany();
   clearGuildConfigCache();
 }

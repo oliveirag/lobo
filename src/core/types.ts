@@ -57,6 +57,8 @@ export interface ModuleMeta {
   name: string;
   description: string;
   alwaysOn?: boolean;
+  /** Off until a server turns it on. */
+  startsOff?: boolean;
 }
 
 /** A module's `/config <module>` subcommand group. Lives in `src/modules/<name>/config.ts`. */
@@ -70,8 +72,6 @@ export interface ConfigSection {
 export interface HttpDeps {
   env: Env;
   log: Logger;
-  /** For routes that post to Discord right away instead of queueing a job. */
-  client?: Client;
 }
 
 /** A module's HTTP routes. Lives in `src/modules/<name>/routes/`, one Fastify scope per file. */

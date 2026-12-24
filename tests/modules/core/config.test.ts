@@ -33,9 +33,9 @@ describe('toggleModule', () => {
 
   it('disables and enables a module', async () => {
     await toggleModule(registry, 'g1', 'fun', false);
-    expect(await isModuleEnabled('g1', 'fun')).toBe(false);
+    expect(await isModuleEnabled('g1', fakeModule('fun').meta)).toBe(false);
     await toggleModule(registry, 'g1', 'fun', true);
-    expect(await isModuleEnabled('g1', 'fun')).toBe(true);
+    expect(await isModuleEnabled('g1', fakeModule('fun').meta)).toBe(true);
   });
 
   it('rejects unknown modules and lists options', async () => {
@@ -78,7 +78,7 @@ describe('runConfigSection', () => {
     const run = vi.fn(async () => {});
     const ctx = ctxFor(buildRegistry([withSection('dev', run)]));
     await setModuleEnabled('g1', 'dev', false);
-    await expect(runConfigSection(ctx, 'g1', 'dev', isModuleEnabled)).rejects.toThrow(/dev is off in this server/);
+    await expect(runConfigSection(ctx, 'g1', 'dev', isModuleEnabled)).rejects.toThrow(/dev module is off in this server/);
     expect(run).not.toHaveBeenCalled();
   });
 
@@ -95,10 +95,10 @@ describe('buildConfigView', () => {
   });
 
   it('shows section summaries for enabled modules only', async () => {
-    const reg = buildRegistry([withSection('dev'), withSection('sd')]);
-    const summaries = await sectionSummaries(reg, 'g1', new Set(['sd']));
+    const reg = buildRegistry([withSection('dev'), withSection('team')]);
+    const summaries = await sectionSummaries(reg, 'g1', new Set(['team']));
     expect([...summaries.keys()]).toEqual(['dev']);
-    const description = buildConfigView(reg, new Set(['sd']), summaries).toJSON().description ?? '';
+    const description = buildConfigView(reg, new Set(['team']), summaries).toJSON().description ?? '';
     expect(description).toContain('**dev**: dev module\n└ 2 feeds');
   });
 });

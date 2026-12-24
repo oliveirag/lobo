@@ -1,7 +1,7 @@
 import { Events, type GuildMember } from 'discord.js';
 import { event } from '../../../core/define.js';
 import { log } from '../../../core/log.js';
-import { sendTo } from '../../sd/lib/post.js';
+import { sendTo } from '../../../core/post.js';
 import { DEFAULT_JOIN, getWelcome, greeting, renderTemplate } from '../lib/greet.js';
 
 export default event({

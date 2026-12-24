@@ -9,10 +9,19 @@ datasource db {
 
 model GuildConfig {
   guildId         String   @id
-  // Comma-separated module names. SQLite has no scalar lists.
+  // Replaced by ModuleChoice. Kept as it was so the version before that change can still run.
   disabledModules String   @default("")
   createdAt       DateTime @default(now())
   updatedAt       DateTime @updatedAt
+}
+
+// Modules a guild turned on or off itself. No row means the module's own default.
+model ModuleChoice {
+  guildId String
+  module  String
+  enabled Boolean
+
+  @@id([guildId, module])
 }
 
 model Job {
@@ -46,7 +55,7 @@ model DevFeed {
   @@index([source, key])
 }
 
-// Every normalized webhook event, notified or not. Senior Design reads these later.
+// Every normalized webhook event, notified or not. Team tools read these later.
 model DevEvent {
   id         Int      @id @default(autoincrement())
   // "<source>:<delivery id>#<index>", unique so redeliveries are ignored.
@@ -79,7 +88,7 @@ model DevSettings {
   updatedAt     DateTime @updatedAt
 }
 
-// Senior Design: a member's GitHub and Jira identities, so stats can be credited to them.
+// Team tools: a member's GitHub and Jira identities, so stats can be credited to them.
 model SdMember {
   guildId       String
   userId        String
@@ -94,7 +103,7 @@ model SdMember {
   @@id([guildId, userId])
 }
 
-// Per-guild Senior Design settings.
+// Per-guild Team tools settings.
 model SdSettings {
   guildId            String   @id
   timezone           String   @default("America/New_York")
