@@ -99,11 +99,13 @@ describe('connecting Jira', () => {
       expect(reply.text).toContain('acme.atlassian.net');
 
       // Even if Jira ignores the filter.
+      let filter: string | null = null;
       acme.respond = (url) =>
-        url.pathname.endsWith('/issue')
+        url.pathname.endsWith('/issue') && (filter = url.searchParams.get('jql'))
           ? Response.json({ issues: issues.map(({ key, summary }) => ({ key, fields: { summary } })) })
           : undefined;
       expect((await bot.command(a.member('al'), 'sprint')).text).not.toContain('Salaries');
+      expect(filter).toBe('project = "APP"');
     });
 
     it('refuses a project whose updates come from another Jira site with the same key', async () => {
@@ -174,6 +176,25 @@ describe('connecting Jira', () => {
       expect(reply.text).toContain('Linked');
       expect(reply.text).toContain('needs to reconnect it with `/config team jira`');
       expect(reply.text).toContain('profile link');
+    });
+
+    it("keeps someone's working link when Jira can't be asked", async () => {
+      const acme = bot.atlassian.site('Acme');
+      acme.people.push({ email: 'ana@example.com', accountId: 'acc-ana' });
+      await bot.connectJira(manager(a), { sites: [acme] });
+      const ana = a.member('ana');
+      await bot.command(ana, 'team link', { jira: 'ana@example.com' });
+
+      bot.atlassian.respond = () => new Response(null, { status: 503 });
+      const down = await bot.command(ana, 'team link', { github: 'ana-dev', jira: 'ana@example.com' });
+      expect(down.text).toContain('kept');
+      bot.atlassian.respond = null;
+      const panel = (await bot.command(manager(a), 'config team jira')).answer;
+      await bot.click(manager(a), buttonIn(panel, 'Disconnect'));
+      await bot.command(ana, 'team link', { jira: 'ana@example.com' });
+      const list = (await bot.command(a.member('al'), 'team list')).text;
+      expect(list).toContain('Jira ✓');
+      expect(list).toContain('ana-dev');
     });
   });
 });
@@ -422,6 +443,20 @@ describe('signing in', () => {
     expect(await connections()).toBe(0);
   });
 
+  it('offers each Jira site once, up to the 25 that fit in a menu', async () => {
+    const mia = manager(a);
+    const names = Array.from({ length: 30 }, (_, i) => `Site${i}`);
+    const { panel, code } = await upToCode(mia, ...names);
+    const { answer } = await bot.enterCode(mia, panel, code);
+    expect(answer.menu!.options).toHaveLength(25);
+    expect(answer.text).toContain('first 25 of 30');
+
+    const jira = { id: 'jira-1', name: 'Acme', url: 'https://acme.atlassian.net', scopes: ['read:sprint:jira-software'] };
+    const wiki = { id: 'wiki-1', name: 'Wiki', url: 'https://wiki.atlassian.net', scopes: ['read:page:confluence'] };
+    bot.atlassian.respond = (url) => (url.pathname.endsWith('/accessible-resources') ? Response.json([wiki, jira, jira]) : undefined);
+    expect((await bot.connectJira(mia, { sites: [] })).text).toContain('Connected to **Acme**');
+  });
+
   it('explains an account without a Jira site', async () => {
     const { page } = await upToCode(manager(a));
     expect(page.text).toContain('No Jira site found');
@@ -580,10 +615,11 @@ describe('a connected Jira', () => {
   });
 
   it("doesn't ask anyone to reconnect when Atlassian or lobo's own app is the problem", async () => {
-    await connected(a, 'Acme');
+    const { site } = await connected(a, 'Acme');
     later(2 * 60 * MINUTE);
     const answers = [
       () => new Response(null, { status: 503 }),
+      () => new Response(null, { status: 429 }),
       () => Response.json({ error: 'access_denied' }, { status: 401 }),
       () => Response.json({ error: 'invalid_client' }, { status: 400 }),
       () => {
@@ -598,7 +634,37 @@ describe('a connected Jira', () => {
     }
     expect((await bot.command(manager(a), 'config team jira')).text).toContain("couldn't reach it just now");
     bot.atlassian.respond = null;
-    expect((await sprint(a)).text).toContain('Acme work');
+    const { text } = await sprint(a);
+    expect(text).toContain('Acme work');
+    // The same from Jira itself, with a login that works.
+    site.respond = () => new Response(null, { status: 429 });
+    expect((await sprint(a)).text).toContain("Jira isn't answering right now");
+  });
+
+  it("still lets managers change or disconnect a site that they can't open anymore", async () => {
+    const { site, account } = await connected(a, 'Acme');
+    account.sites = [];
+    for (const status of [404, 403]) {
+      if (status === 403) account.sites = [site];
+      site.respond = () => new Response(null, { status });
+      const reply = await bot.command(manager(a), 'config team jira');
+      expect(reply.text, String(status)).toContain("Jira won't let me read it");
+      expect(reply.answer.links).toHaveLength(1);
+      expect(reply.answer.buttons.map((b) => b.label)).toEqual(['Enter code', 'Disconnect']);
+    }
+  });
+
+  it("doesn't renew again for a refusal that arrives after the renewal", async () => {
+    await connected(a, 'Acme');
+    let refusals = 0;
+    bot.atlassian.respond = async (url) => {
+      if (!url.pathname.endsWith('/board') || refusals === 2) return undefined;
+      if (++refusals === 2) await new Promise((done) => setTimeout(done, 50));
+      return new Response(null, { status: 401 });
+    };
+    bot.atlassian.requests.length = 0;
+    for (const reply of await Promise.all([sprint(a), sprint(a)])) expect(reply.text).toContain('Acme work');
+    expect(renewalsIn(bot.atlassian.requests)).toBe(1);
   });
 
   it("can't be opened by another server, even with a copied login", async () => {

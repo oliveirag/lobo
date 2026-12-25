@@ -3,6 +3,7 @@ import { command } from '../../../core/define.js';
 import { info, ok } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
+import type { Env } from '../../../env.js';
 import { findAccountId } from '../lib/jiraApi.js';
 import { connectedJira, notConnected } from '../lib/jiraConnection.js';
 import {
@@ -15,6 +16,20 @@ import {
   unlinkMember,
   type LinkPatch,
 } from '../lib/team.js';
+
+/** `accountId` is null when nobody matches, and missing when Jira couldn't be asked. */
+async function lookUp(env: Env, guildId: string, email: string): Promise<{ accountId?: string | null; problem?: string }> {
+  try {
+    const jira = await connectedJira(env, guildId);
+    if (!jira) return { problem: notConnected(env) };
+    const accountId = await findAccountId(jira, email);
+    return accountId ? { accountId } : { accountId, problem: "Jira didn't match that email to exactly one person." };
+  } catch (error) {
+    if (error instanceof UserError) return { problem: error.message };
+    log.warn('team: Jira user lookup failed', error);
+    return { problem: "I couldn't look that email up in Jira." };
+  }
+}
 
 export default command({
   data: new SlashCommandBuilder()
@@ -77,20 +92,17 @@ export default command({
         patch.jiraAccountId = identity.jiraAccountId;
         patch.jiraEmail = null;
       } else {
-        patch.jiraEmail = identity.jiraEmail;
-        patch.jiraAccountId = null;
         // The lookup can outlast Discord's 3 second reply window.
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        let why = "Jira didn't match that email to exactly one person.";
-        try {
-          const site = await connectedJira(env, guildId);
-          if (site) patch.jiraAccountId = await findAccountId(site, identity.jiraEmail);
-          else why = notConnected(env);
-        } catch (error) {
-          if (!(error instanceof UserError)) log.warn('team: Jira user lookup failed', error);
-          why = error instanceof UserError ? error.message : "I couldn't look that email up in Jira.";
+        const { accountId, problem } = await lookUp(env, guildId, identity.jiraEmail);
+        const linked = (await listMembers(guildId)).some((m) => m.userId === target.id && m.jiraAccountId);
+        if (accountId === undefined && linked) {
+          note = `\n${problem} I kept the Jira account that was already linked.`;
+        } else {
+          patch.jiraEmail = identity.jiraEmail;
+          patch.jiraAccountId = accountId ?? null;
+          if (problem) note = `\n${problem} To count your Jira work now, paste your Jira profile link in \`jira\` instead.`;
         }
-        if (!patch.jiraAccountId) note = `\n${why} To count your Jira work now, paste your Jira profile link in \`jira\` instead.`;
       }
     }
 

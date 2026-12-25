@@ -42,7 +42,9 @@ async function jiraStatus(env: Env, guildId: string, connection: JiraConnection 
     if (error instanceof NeedsReconnect) return `${site}, but Jira doesn't accept this login anymore. Sign in again to fix it.`;
     if (error instanceof JiraDown) return `${site}, but I couldn't reach it just now.`;
     if (!jiraSetup(env)) return `${site}, but I can't use it. ${UNAVAILABLE}`;
-    throw error;
+    // Whatever it is, managers still need the buttons to change the site or disconnect it.
+    if (!(error instanceof UserError)) log.warn('team: checking a Jira connection failed', error);
+    return `${site}, but Jira won't let me read it. Sign in again or pick another site.`;
   }
 }
 
