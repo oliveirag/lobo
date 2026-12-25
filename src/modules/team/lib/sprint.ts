@@ -57,7 +57,7 @@ export function renderSprint(
   if (sprint.goal) lines.push(`**Goal** ${clip(sprint.goal, 300)}`);
 
   const by = (c: StatusCategory) => sprint.issues.filter((i) => i.category === c);
-  const embed = info(lines.join('\n'), `${sprint.name} · ${projectKey}`).addFields(
+  const embed = info(lines.join('\n'), `${sprint.name} · ${projectKey}`).setFooter({ text: new URL(baseUrl).host }).addFields(
     { name: `To do (${by('new').length})`, value: section(by('new'), baseUrl, assignees) },
     { name: `In progress (${by('indeterminate').length})`, value: section(by('indeterminate'), baseUrl, assignees) },
     { name: `Done (${by('done').length})`, value: section(by('done'), baseUrl, assignees) },

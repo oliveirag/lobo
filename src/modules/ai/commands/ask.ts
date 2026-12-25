@@ -32,7 +32,7 @@ export default command({
     try {
       text = await answer({
         guildId: interaction.guildId,
-        jira: env.jira,
+        env,
         generate: createGemini(env.gemini),
         history: await fetchHistory(channel, interaction.client.user.id),
         asker: interaction.member.displayName,

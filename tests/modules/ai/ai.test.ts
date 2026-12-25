@@ -12,9 +12,9 @@ import { answer, checkGate, failureMessage, forDiscord } from '../../../src/modu
 import { getAiConfig, setAiChannel, setAiCooldown } from '../../../src/modules/ai/lib/settings.js';
 import { isForBot, stripMention } from '../../../src/modules/ai/events/mention.js';
 import { resetDb } from '../../db.js';
+import { testEnv } from '../../helpers.js';
 
 const G = 'g1';
-const JIRA = { baseUrl: 'https://x.atlassian.net', email: 'a@b.c', token: 't' };
 
 beforeEach(resetDb);
 
@@ -89,10 +89,10 @@ describe('prompt building', () => {
 
 describe('projectSnapshot', () => {
   it('is null when the server tracks nothing', async () => {
-    expect(await projectSnapshot(G, undefined)).toBeNull();
+    expect(await projectSnapshot(G, testEnv())).toBeNull();
   });
 
-  it('includes sprint, deadlines, and recent dev events', async () => {
+  it('includes deadlines and recent dev events', async () => {
     const now = new Date('2026-09-24T12:00:00Z');
     await prisma.devFeed.create({ data: { guildId: G, source: 'jira', key: 'SD', channelId: 'c' } });
     await prisma.sdDeadline.create({
@@ -105,31 +105,10 @@ describe('projectSnapshot', () => {
         { ...event, guildId: 'another-server', title: 'SD-5 Not ours' },
       ],
     });
-    const loadSprint = vi.fn(async () => ({
-      name: 'Sprint 2',
-      goal: null,
-      endDate: null,
-      issues: [
-        { key: 'SD-1', summary: 'Auth', status: 'In Progress', category: 'indeterminate' as const, assigneeId: null, assigneeName: 'Ana' },
-        { key: 'SD-2', summary: 'Done thing', status: 'Done', category: 'done' as const, assigneeId: null, assigneeName: null },
-      ],
-    }));
-    const snap = await projectSnapshot(G, JIRA, now, loadSprint);
-    expect(loadSprint).toHaveBeenCalledWith(JIRA, 'SD');
-    expect(snap).toContain('Active sprint "Sprint 2": 1/2 done (50%)');
-    expect(snap).toContain('SD-1 Auth [In Progress] Ana');
-    expect(snap).not.toContain('SD-2');
+    const snap = await projectSnapshot(G, testEnv(), now);
     expect(snap).toContain('Design doc due 2026-09-30T23:59Z');
     expect(snap).toContain('issue.created by Ana: SD-4 Login');
     expect(snap).not.toContain('Not ours');
-  });
-
-  it('skips the sprint when Jira fails', async () => {
-    await prisma.devFeed.create({ data: { guildId: G, source: 'jira', key: 'SD', channelId: 'c' } });
-    const snap = await projectSnapshot(G, JIRA, new Date(), async () => {
-      throw new Error('down');
-    });
-    expect(snap).toBeNull();
   });
 });
 
@@ -157,7 +136,7 @@ describe('settings and gate', () => {
 describe('answer', () => {
   it('passes persona, context, and chat to the model and cleans the output', async () => {
     const generate = vi.fn(async (_req: { system: string; prompt: string }) => 'ok @everyone');
-    const text = await answer({ guildId: G, jira: undefined, generate, history: [{ author: 'A', content: 'yo' }], asker: 'B', question: 'q' });
+    const text = await answer({ guildId: G, env: testEnv(), generate, history: [{ author: 'A', content: 'yo' }], asker: 'B', question: 'q' });
     expect(text).toBe('ok @​everyone');
     const req = generate.mock.calls[0]![0];
     expect(req.system).toBe(PERSONA);

@@ -45,7 +45,7 @@ export default event({
     try {
       content = await answer({
         guildId: message.guildId,
-        jira: env.jira,
+        env,
         generate: createGemini(env.gemini),
         history: await fetchHistory(channel, botId, message.id),
         asker: message.member?.displayName ?? message.author.displayName,

@@ -4,6 +4,7 @@ import { info, ok } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
 import { findAccountId } from '../lib/jiraApi.js';
+import { connectedJira, notConnected } from '../lib/jiraConnection.js';
 import {
   describeMember,
   describeTeam,
@@ -78,21 +79,18 @@ export default command({
       } else {
         patch.jiraEmail = identity.jiraEmail;
         patch.jiraAccountId = null;
-        if (env.jira) {
-          // The lookup can outlast Discord's 3 second reply window.
-          await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-          try {
-            patch.jiraAccountId = await findAccountId(env.jira, identity.jiraEmail);
-          } catch (error) {
-            if (error instanceof UserError) throw error;
-            log.warn('team: Jira user lookup failed', error);
-          }
+        // The lookup can outlast Discord's 3 second reply window.
+        await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+        let why = "Jira didn't match that email to exactly one person.";
+        try {
+          const site = await connectedJira(env, guildId);
+          if (site) patch.jiraAccountId = await findAccountId(site, identity.jiraEmail);
+          else why = notConnected(env);
+        } catch (error) {
+          if (!(error instanceof UserError)) log.warn('team: Jira user lookup failed', error);
+          why = error instanceof UserError ? error.message : "I couldn't look that email up in Jira.";
         }
-        if (!patch.jiraAccountId) {
-          note = env.jira
-            ? "\nJira didn't match that email to exactly one person. Paste your Jira profile link in `jira` instead."
-            : "\nI can't look emails up in Jira yet, so paste your Jira profile link in `jira` for Jira stats.";
-        }
+        if (!patch.jiraAccountId) note = `\n${why} To count your Jira work now, paste your Jira profile link in \`jira\` instead.`;
       }
     }
 

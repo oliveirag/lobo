@@ -1,5 +1,5 @@
 import { describe, expect, it } from 'vitest';
-import { parseEnv } from '../src/env.js';
+import { parseEnv, processEnv, useEnv } from '../src/env.js';
 
 const base = { DISCORD_TOKEN: 'token', DISCORD_CLIENT_ID: 'client' };
 
@@ -52,20 +52,18 @@ describe('parseEnv', () => {
     for (const bad of [undefined, '', 'http://lobo.example', 'ftp://lobo.example', 'https://', '${{RAILWAY_PUBLIC_DOMAIN}}']) expect(read(bad), bad).toBeUndefined();
   });
 
-  it('reads Jira API access only when all three vars are set', () => {
-    const jira = { JIRA_BASE_URL: 'https://sd.atlassian.net/', JIRA_EMAIL: 'bot@ucf.edu', JIRA_API_TOKEN: 't' };
-    expect(parseEnv({ ...base, ...jira }).jira).toEqual({
-      baseUrl: 'https://sd.atlassian.net',
-      email: 'bot@ucf.edu',
-      token: 't',
-    });
-    expect(parseEnv({ ...base, ...jira, JIRA_API_TOKEN: '' }).jira).toBeUndefined();
-    const messy = parseEnv({
-      ...base,
-      JIRA_BASE_URL: 'https://sd.atlassian.net/jira/your-work',
-      JIRA_EMAIL: ' bot@ucf.edu ',
-      JIRA_API_TOKEN: '"ATATT3x abc\ndef"\n',
-    });
-    expect(messy.jira).toEqual({ baseUrl: 'https://sd.atlassian.net', email: 'bot@ucf.edu', token: 'ATATT3xabcdef' });
+  it('reads the Atlassian app only when both vars are set', () => {
+    const app = { ATLASSIAN_CLIENT_ID: 'id', ATLASSIAN_CLIENT_SECRET: 'secret' };
+    expect(parseEnv({ ...base, ...app }).atlassian).toEqual({ clientId: 'id', clientSecret: 'secret' });
+    expect(parseEnv({ ...base, ...app, ATLASSIAN_CLIENT_SECRET: '' }).atlassian).toBeUndefined();
+    expect(parseEnv({ ...base, ...app, ATLASSIAN_CLIENT_ID: undefined }).atlassian).toBeUndefined();
+    const messy = parseEnv({ ...base, ATLASSIAN_CLIENT_ID: ' id ', ATLASSIAN_CLIENT_SECRET: '"sec\nret"\n' });
+    expect(messy.atlassian).toEqual({ clientId: 'id', clientSecret: 'secret' });
+  });
+
+  it('gives events and jobs the env the bot started with', () => {
+    const env = parseEnv(base);
+    expect(useEnv(env)).toBe(env);
+    expect(processEnv()).toBe(env);
   });
 });

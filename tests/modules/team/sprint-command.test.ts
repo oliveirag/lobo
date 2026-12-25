@@ -1,15 +1,8 @@
-import { fileURLToPath } from 'node:url';
-import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
-import { Cooldowns } from '../../../src/core/cooldowns.js';
-import { handleCommand } from '../../../src/core/dispatch.js';
-import { isModuleEnabled, setModuleEnabled } from '../../../src/core/guildConfig.js';
-import { buildRegistry, loadModules } from '../../../src/core/loader.js';
-import { resetDb } from '../../db.js';
-import { asInteraction, fakeInteraction, lastEmbed, silentLog, testEnv } from '../../helpers.js';
-
-const root = fileURLToPath(new URL('../../../src/modules', import.meta.url));
-const registry = buildRegistry(await loadModules(root, null));
-const jira = { baseUrl: 'https://sd.atlassian.net', email: 'bot@ucf.edu', token: 'secret' };
+import { PermissionFlagsBits } from 'discord.js';
+import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import type { FakeJiraSite } from '../../atlassian.js';
+import { startBot, type TestBot } from '../../bot.js';
+import type { FakeServer } from '../../discord.js';
 
 const issue = (key: string, category: string, name?: string) => ({
   key,
@@ -22,57 +15,51 @@ const issue = (key: string, category: string, name?: string) => ({
 
 type Page = { issues: ReturnType<typeof issue>[]; nextPageToken?: string | null };
 
-function fakeJira(pages: Record<string, Page>, overrides: { boards?: Response; sprints?: Response } = {}) {
-  const tokens: (string | null)[] = [];
-  vi.stubGlobal('fetch', async (url: string) => {
-    const { pathname, searchParams } = new URL(url);
-    switch (pathname) {
-      case '/rest/agile/1.0/board':
-        return overrides.boards ?? Response.json({ values: [{ id: 9, type: 'scrum' }] });
-      case '/rest/agile/1.0/board/9/sprint':
-        return overrides.sprints ?? Response.json({ values: [{ id: 31, name: 'Sprint 4' }] });
-      case '/rest/agile/1.0/sprint/31/issue':
-        return new Response(null, { status: 410 });
-      case '/rest/software/1.0/sprint/31/issue': {
-        if (searchParams.has('startAt')) return new Response(null, { status: 400 });
-        const token = searchParams.get('nextPageToken');
-        tokens.push(token);
-        const page = pages[token ?? ''];
-        return page ? Response.json(page) : new Response(null, { status: 400 });
-      }
-      default:
-        return new Response(null, { status: 404 });
-    }
-  });
-  return tokens;
-}
-
-async function runSprint() {
-  const i = fakeInteraction({ commandName: 'sprint' });
-  Object.assign(i, {
-    options: { getString: (name: string) => (name === 'project' ? 'SD' : null) },
-    async deferReply() {
-      i.deferred = true;
-    },
-  });
-  await handleCommand(asInteraction(i), {
-    registry,
-    env: testEnv({ jira }),
-    cooldowns: new Cooldowns(),
-    isModuleEnabled,
-    log: silentLog(),
-  });
-  return lastEmbed(i.editReply);
-}
-
 describe('/sprint', () => {
+  let bot: TestBot;
+  let server: FakeServer;
+  let jira: FakeJiraSite;
+
   beforeEach(async () => {
-    await resetDb();
-    await setModuleEnabled('g1', 'team', true);
+    bot = await startBot();
+    server = bot.server('Alpha');
+    for (const module of ['dev', 'team'] as const) await bot.turnOn(server, module);
+    const manager = server.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
+    await bot.followProject(manager, 'SD', server.channel('dev'));
+    jira = bot.atlassian.site('SD');
+    await bot.connectJira(manager, { sites: [jira] });
   });
-  afterEach(() => {
-    vi.unstubAllGlobals();
-  });
+  afterEach(() => bot.stop());
+
+  function fakeJira(pages: Record<string, Page>, overrides: { boards?: Response; sprints?: Response } = {}) {
+    const tokens: (string | null)[] = [];
+    jira.respond = ({ pathname, searchParams }) => {
+      switch (pathname) {
+        case '/rest/agile/1.0/board':
+          return overrides.boards ?? Response.json({ values: [{ id: 7, type: 'kanban' }, { id: 9, type: 'scrum' }] });
+        case '/rest/agile/1.0/board/9/sprint':
+          return overrides.sprints ?? Response.json({ values: [{ id: 31, name: 'Sprint 4' }] });
+        case '/rest/software/1.0/sprint/31/issue': {
+          const token = searchParams.get('nextPageToken');
+          tokens.push(token);
+          const page = pages[token ?? ''];
+          return page ? Response.json(page) : new Response(null, { status: 400 });
+        }
+        default:
+          return new Response(null, { status: 404 });
+      }
+    };
+    return tokens;
+  }
+
+  async function runSprint() {
+    const reply = await bot.command(server.member('ana'), 'sprint');
+    return { text: reply.text, embed: reply.answer.embeds[0]! };
+  }
+  /** For a test that expects lobo to log an error. */
+  function loggedErrors(): string {
+    return bot.errors.splice(0).flat().map(String).join(' ');
+  }
 
   it('shows issues and assignees from every page of the active sprint', async () => {
     const tokens = fakeJira({
@@ -81,7 +68,7 @@ describe('/sprint', () => {
       last: { issues: [issue('SD-3', 'new')], nextPageToken: null },
     });
 
-    const reply = await runSprint();
+    const { embed: reply } = await runSprint();
     expect(reply.title).toBe('Sprint 4 · SD');
     expect(reply.description).toContain('1/3 done (33%)');
     expect(reply.fields).toEqual([
@@ -100,7 +87,7 @@ describe('/sprint', () => {
       last: { issues: [issue('SD-2', 'done')] },
     });
 
-    const reply = await runSprint();
+    const { embed: reply } = await runSprint();
     expect(reply.description).toContain('1/2 done (50%)');
     expect(reply.fields?.[2]?.value).toContain('SD-2');
   });
@@ -118,7 +105,7 @@ describe('/sprint', () => {
       g: { issues: batch(521, 10) },
     });
 
-    const reply = await runSprint();
+    const { embed: reply } = await runSprint();
     expect(reply.description).toContain('0/500 done (0%)');
     expect(reply.fields?.[0]?.name).toBe('To do (500)');
     expect(tokens).toEqual([null, 'b', 'c', 'd', 'e', 'f']);
@@ -131,8 +118,9 @@ describe('/sprint', () => {
       b: { issues: [issue('SD-3', 'done')], nextPageToken: 'a' },
     });
 
-    const reply = await runSprint();
+    const { embed: reply } = await runSprint();
     expect(reply.description).toBe("✕ Something broke on my end. It's been logged.");
+    expect(loggedErrors()).toContain('Jira repeated a sprint page token');
     expect(tokens).toEqual([null, 'a', 'b']);
   });
 
@@ -142,30 +130,36 @@ describe('/sprint', () => {
     pages.p60 = { issues: [] };
     const tokens = fakeJira(pages);
 
-    const reply = await runSprint();
+    const { embed: reply } = await runSprint();
     expect(reply.description).toBe("✕ Something broke on my end. It's been logged.");
+    expect(loggedErrors()).toContain('more than 50 sprint pages');
     expect(tokens).toHaveLength(50);
   });
 
   it('reports no active sprint', async () => {
     fakeJira({}, { sprints: Response.json({ values: [] }) });
-    expect((await runSprint()).description).toBe('SD has no active sprint right now.');
+    expect((await runSprint()).embed.description).toBe('SD has no active sprint right now.');
   });
 
   it('explains a board without sprints', async () => {
     fakeJira({}, { sprints: new Response(null, { status: 400 }) });
-    expect((await runSprint()).description).toBe("✕ SD's board doesn't use sprints.");
+    expect((await runSprint()).embed.description).toBe("✕ SD's board doesn't use sprints.");
   });
 
   it('explains a project without a visible board', async () => {
     fakeJira({}, { boards: Response.json({ values: [] }) });
-    expect((await runSprint()).description).toBe('✕ SD has no Jira board I can see.');
+    expect((await runSprint()).embed.description).toBe('✕ SD has no Jira board I can see.');
   });
 
   it('explains a rejected Jira login', async () => {
     fakeJira({}, { boards: new Response(null, { status: 401 }) });
-    expect((await runSprint()).description).toBe(
-      `✕ Jira didn't accept the login. JIRA_EMAIL must be the email of the account that made JIRA_API_TOKEN, and the token must be a plain one (not "with scopes").`,
+    expect((await runSprint()).text).toBe(
+      "✕ Jira doesn't accept this server's login anymore. Someone with Manage Server needs to reconnect it with `/config team jira`.",
     );
+  });
+
+  it('explains a project that whoever connected Jira is not allowed to see', async () => {
+    fakeJira({}, { boards: new Response(null, { status: 403 }) });
+    expect((await runSprint()).text).toBe("✕ Whoever connected Jira here can't see this. Give them access to the project in Jira.");
   });
 });
