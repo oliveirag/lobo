@@ -97,7 +97,7 @@ export default command({
         const { accountId, problem } = await lookUp(env, guildId, identity.jiraEmail);
         const linked = (await listMembers(guildId)).some((m) => m.userId === target.id && m.jiraAccountId);
         if (accountId === undefined && linked) {
-          note = `\n${problem} I kept the Jira account that was already linked.`;
+          note = `\n${problem} I kept the Jira account that was already linked. To change it now, paste your Jira profile link in \`jira\`.`;
         } else {
           patch.jiraEmail = identity.jiraEmail;
           patch.jiraAccountId = accountId ?? null;

@@ -63,8 +63,8 @@ function newCode(): string {
   return `${letters.slice(0, 4)}-${letters.slice(4)}`;
 }
 
-/** The code to show on the page. Null when the manager started over in the meantime. */
-export function signedIn(signIn: SignIn, login: Login, sites: Site[]): string | null {
+/** Keeps the login until the manager enters the code this returns. Null when the manager started over in the meantime. */
+export function issueCode(signIn: SignIn, login: Login, sites: Site[]): string | null {
   if (byManager.get(managerKey(signIn)) !== signIn) return null;
   const code = newCode();
   signIn.signedIn = { login, sites, code, triesLeft: CODE_TRIES, codeEntered: false };
@@ -78,29 +78,29 @@ function waiting(guildId: string, userId: string) {
   const signIn = byManager.get(managerKey({ guildId, userId }));
   if (!signIn || expired(signIn)) throw startAgain('You have no Jira sign-in waiting in this server.');
   if (!signIn.signedIn) throw new UserError('Sign in with the **Connect Jira** button first. The page shows you the code at the end.');
-  return { signIn, state: signIn.signedIn };
+  return { signIn, pending: signIn.signedIn };
 }
 
 const plain = (code: string): string => code.toUpperCase().replace(/[^A-Z0-9]/g, '');
 
 /** The sites the manager can connect, once they enter the right code. */
 export function enterCode(guildId: string, userId: string, code: string): Site[] {
-  const { signIn, state } = waiting(guildId, userId);
-  if (plain(code) !== plain(state.code)) {
-    state.triesLeft--;
-    if (state.triesLeft > 0) throw new UserError("That isn't the code on the page. Check it and try again.");
+  const { signIn, pending } = waiting(guildId, userId);
+  if (plain(code) !== plain(pending.code)) {
+    pending.triesLeft--;
+    if (pending.triesLeft > 0) throw new UserError("That isn't the code on the page. Check it and try again.");
     drop(signIn);
     throw startAgain('That was the wrong code too many times.');
   }
-  state.codeEntered = true;
-  return state.sites;
+  pending.codeEntered = true;
+  return pending.sites;
 }
 
 /** Ends the sign-in and returns what to save. */
 export function pickSite(guildId: string, userId: string, cloudId: string): { site: Site; login: Login } {
-  const { signIn, state } = waiting(guildId, userId);
-  const site = state.sites.find((s) => s.cloudId === cloudId);
-  if (!state.codeEntered || !site) throw startAgain("That choice doesn't belong to your latest sign-in.");
+  const { signIn, pending } = waiting(guildId, userId);
+  const site = pending.sites.find((s) => s.cloudId === cloudId);
+  if (!pending.codeEntered || !site) throw startAgain("That choice doesn't belong to your latest sign-in.");
   drop(signIn);
-  return { site, login: state.login };
+  return { site, login: pending.login };
 }

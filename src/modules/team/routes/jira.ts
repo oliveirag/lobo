@@ -3,9 +3,9 @@ import { routes } from '../../../core/define.js';
 import type { Logger } from '../../../core/log.js';
 import type { Env } from '../../../env.js';
 import { AtlassianDown, LoginRejected, exchangeCode, listSites } from '../lib/atlassian.js';
-import { jiraSetup } from '../lib/jiraConnection.js';
+import { CALLBACK_PATH, jiraSetup } from '../lib/jiraConnection.js';
 import { PAGE_HEADERS, renderPage, type Page } from '../lib/jiraPage.js';
-import { signedIn, useLink } from '../lib/jiraSignIn.js';
+import { issueCode, useLink } from '../lib/jiraSignIn.js';
 
 /** Anyone can open this address, so what doesn't look like Atlassian's answer goes no further. Its codes are about 1,300 long. */
 const answer = z.object({ state: z.string().regex(/^[\w-]{43}$/), code: z.string().min(1).max(4096).optional() });
@@ -27,7 +27,7 @@ async function finish(env: Env, log: Logger, query: unknown): Promise<Page & { s
     if (sites.length === 0) {
       return { status: 400, title: 'No Jira site found', body: ["That Atlassian account doesn't have a Jira site I can read.", AGAIN] };
     }
-    const code = signedIn(signIn, login, sites);
+    const code = issueCode(signIn, login, sites);
     if (!code) return { status: 400, title: 'There is a newer link', body: ['You started again in Discord, so use the latest link there.'] };
     return {
       status: 200,
@@ -48,7 +48,7 @@ async function finish(env: Env, log: Logger, query: unknown): Promise<Page & { s
 
 export default routes(async (app, { env, log }) => {
   // No HEAD, because it would use the link up without showing anyone the code.
-  app.get('/connect/jira', { exposeHeadRoute: false }, async (request, reply) => {
+  app.get(CALLBACK_PATH, { exposeHeadRoute: false }, async (request, reply) => {
     const { status, ...page } = await finish(env, log, request.query);
     return reply.code(status).headers(PAGE_HEADERS).send(renderPage(page));
   });

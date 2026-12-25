@@ -2,6 +2,7 @@ import { UserError } from '../../../core/errors.js';
 import { prisma } from '../../../db.js';
 import { activeSprint, type SprintSnapshot } from './jiraApi.js';
 import type { JiraSite } from './jiraConnection.js';
+import { feedKeys } from './stats.js';
 
 /** The site a project's latest update came from, like "https://acme.atlassian.net". Null before the first one. */
 async function updatesFrom(guildId: string, key: string): Promise<string | null> {
@@ -13,8 +14,13 @@ async function updatesFrom(guildId: string, key: string): Promise<string | null>
   return latest?.url && URL.canParse(latest.url) ? new URL(latest.url).origin : null;
 }
 
-/** The active sprint of a project the server follows. Null when there is none. */
+/** The active sprint of a project the server follows. Null when there is none. Refuses any other project. */
 export async function followedSprint(jira: JiraSite, guildId: string, key: string): Promise<SprintSnapshot | null> {
+  // Whoever connected Jira may see far more than the members here should.
+  const { jira: followed } = await feedKeys(guildId);
+  if (!followed.includes(key)) {
+    throw new UserError(`This server doesn't follow ${key}, only ${followed.join(', ')}. Someone with Manage Server can add it with \`/config dev add\`.`);
+  }
   // Two sites can both have a project APP. The one the server follows is the one that sends it updates.
   const source = await updatesFrom(guildId, key);
   if (source && source !== jira.url) {

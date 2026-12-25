@@ -29,13 +29,6 @@ export default command({
     const asked = interaction.options.getString('project');
     if (!asked && followed.length > 1) throw new UserError(`This server follows ${followed.join(', ')}. Pick one with \`project\`.`);
     const project = asked ? normalizeTarget('jira', asked) : followed[0]!;
-    // Whoever connected Jira may see far more than the members here should.
-    if (!followed.includes(project)) {
-      throw new UserError(
-        `This server doesn't follow ${project}, only ${followed.join(', ')}. Someone with Manage Server can add it with \`/config dev add\`.`,
-      );
-    }
-
     const jira = await connectedJira(env, guildId);
     if (!jira) throw new UserError(notConnected(env));
 

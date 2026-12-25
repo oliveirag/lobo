@@ -11,6 +11,7 @@ import {
   type EmbedBuilder,
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
+import { clip } from '../../dev/lib/text.js';
 import type { Site } from './atlassian.js';
 
 export const JIRA_PREFIX = 'jira:';
@@ -20,8 +21,6 @@ export const DISCONNECT_ID = `${JIRA_PREFIX}disconnect`;
 
 /** Discord's limit for a menu. */
 const MAX_SITES = 25;
-
-const clip = (text: string, max: number): string => (text.length <= max ? text : `${text.slice(0, max - 1)}…`);
 
 export const siteLabel = ({ name, url }: Pick<Site, 'name' | 'url'>): string => `**${escapeMarkdown(clip(name, 100))}** (${url})`;
 

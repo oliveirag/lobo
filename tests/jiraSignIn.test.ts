@@ -188,6 +188,7 @@ describe('connecting Jira', () => {
       bot.atlassian.respond = () => new Response(null, { status: 503 });
       const down = await bot.command(ana, 'team link', { github: 'ana-dev', jira: 'ana@example.com' });
       expect(down.text).toContain('kept');
+      expect(down.text).toContain('profile link');
       bot.atlassian.respond = null;
       const panel = (await bot.command(manager(a), 'config team jira')).answer;
       await bot.click(manager(a), buttonIn(panel, 'Disconnect'));

@@ -44,6 +44,9 @@ const EARLY_MS = 60_000;
 
 const owner = (guildId: string): string => `jira:${guildId}`;
 
+/** Where Atlassian sends managers back to. Its app has to list this address. */
+export const CALLBACK_PATH = '/connect/jira';
+
 export const UNAVAILABLE = "Connecting Jira isn't available right now. Whoever runs me needs to finish setting it up.";
 
 interface Setup {
@@ -55,7 +58,7 @@ interface Setup {
 /** Null when whoever hosts lobo hasn't set up connecting Jira. */
 export function jiraSetup(env: Env): Setup | null {
   if (!env.encryptionKey || !env.atlassian || !env.publicUrl) return null;
-  return { key: env.encryptionKey, app: env.atlassian, callback: `${env.publicUrl}/connect/jira` };
+  return { key: env.encryptionKey, app: env.atlassian, callback: `${env.publicUrl}${CALLBACK_PATH}` };
 }
 
 /** Why a server without Jira doesn't have it, and what someone can do about it. */
