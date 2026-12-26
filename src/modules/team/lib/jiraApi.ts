@@ -1,17 +1,9 @@
 import { z } from 'zod';
 import { UserError } from '../../../core/errors.js';
+import { JiraApiError, type JiraSite } from './jiraConnection.js';
 
-export interface JiraCreds {
-  baseUrl: string;
-  email: string;
-  token: string;
-}
-
-export type FetchLike = (url: string, init: { headers: Record<string, string> }) => Promise<{
-  ok: boolean;
-  status: number;
-  json(): Promise<unknown>;
-}>;
+/** Reads a path of Jira's REST API. */
+export type JiraReader = Pick<JiraSite, 'get'>;
 
 export type StatusCategory = 'new' | 'indeterminate' | 'done';
 
@@ -31,43 +23,18 @@ export interface SprintSnapshot {
   issues: SprintIssue[];
 }
 
-export class JiraApiError extends Error {
-  constructor(
-    readonly status: number,
-    path: string,
-  ) {
-    super(`Jira ${path} returned ${status}`);
-    this.name = 'JiraApiError';
-  }
-}
-
 const MAX_ISSUES = 500;
 const MAX_PAGES = 50;
-
-async function jiraGet(creds: JiraCreds, path: string, fetchImpl: FetchLike): Promise<unknown> {
-  const auth = Buffer.from(`${creds.email}:${creds.token}`).toString('base64');
-  const res = await fetchImpl(`${creds.baseUrl}${path}`, {
-    headers: { Authorization: `Basic ${auth}`, Accept: 'application/json' },
-  });
-  if (res.status === 401) {
-    throw new UserError(
-      "Jira didn't accept the login. JIRA_EMAIL must be the email of the account that made JIRA_API_TOKEN, and the token must be a plain one (not \"with scopes\").",
-    );
-  }
-  if (res.status === 403) {
-    throw new UserError("Jira accepted the login, but that account can't see this. Give it access to the project.");
-  }
-  if (!res.ok) throw new JiraApiError(res.status, path.split('?')[0]!);
-  return res.json();
-}
+const MAX_BOARDS = 5;
+const MAX_SPRINTS = 10;
 
 const userList = z.array(
   z.object({ accountId: z.string(), displayName: z.string().optional(), accountType: z.string().optional() }),
 );
 
 /** Jira hides most emails, but user search still matches on them. Null when nobody (or several people) match. */
-export async function findAccountId(creds: JiraCreds, email: string, fetchImpl: FetchLike = fetch): Promise<string | null> {
-  const users = userList.parse(await jiraGet(creds, `/rest/api/3/user/search?query=${encodeURIComponent(email)}`, fetchImpl));
+export async function findAccountId(jira: JiraReader, email: string): Promise<string | null> {
+  const users = userList.parse(await jira.get(`/rest/api/3/user/search?query=${encodeURIComponent(email)}`));
   const people = users.filter((u) => !u.accountType || u.accountType === 'atlassian');
   return people.length === 1 ? people[0]!.accountId : null;
 }
@@ -95,38 +62,28 @@ const issuePage = z.object({
 const category = (key: string | undefined): StatusCategory =>
   key === 'done' ? 'done' : key === 'indeterminate' ? 'indeterminate' : 'new';
 
-/** The project's active sprint and its issues. Null when the board has no active sprint. */
-export async function activeSprint(
-  creds: JiraCreds,
-  projectKey: string,
-  fetchImpl: FetchLike = fetch,
-): Promise<SprintSnapshot | null> {
-  const found = boards.parse(
-    await jiraGet(creds, `/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(projectKey)}`, fetchImpl),
-  );
-  const board = found.values.find((b) => b.type === 'scrum') ?? found.values[0];
-  if (!board) throw new UserError(`${projectKey} has no Jira board I can see.`);
-
-  let active;
+async function boardsOf(jira: JiraReader, projectKey: string): Promise<z.infer<typeof boards>['values']> {
   try {
-    active = sprints.parse(await jiraGet(creds, `/rest/agile/1.0/board/${board.id}/sprint?state=active`, fetchImpl));
+    return boards.parse(await jira.get(`/rest/agile/1.0/board?projectKeyOrId=${encodeURIComponent(projectKey)}`)).values;
   } catch (error) {
-    // Kanban boards answer 400 here: they don't have sprints.
-    if (error instanceof JiraApiError && error.status === 400) {
-      throw new UserError(`${projectKey}'s board doesn't use sprints.`);
+    if (error instanceof JiraApiError && [400, 404].includes(error.status)) {
+      throw new UserError(`I can't find ${projectKey} in this server's Jira. It may be on another site, or hidden from whoever connected it.`);
     }
     throw error;
   }
-  const sprint = active.values[0];
-  if (!sprint) return null;
+}
 
+/** One project's issues in a sprint. */
+async function issuesIn(jira: JiraReader, sprintId: number, projectKey: string): Promise<SprintIssue[]> {
   const issues: SprintIssue[] = [];
-  const firstPage = `/rest/software/1.0/sprint/${sprint.id}/issue?fields=summary,status,assignee&maxResults=100`;
+  const only = encodeURIComponent(`project = "${projectKey}"`);
+  const firstPage = `/rest/software/1.0/sprint/${sprintId}/issue?fields=summary,status,assignee&maxResults=100&jql=${only}`;
   const seenTokens = new Set<string>();
   let path = firstPage;
   while (true) {
-    const page = issuePage.parse(await jiraGet(creds, path, fetchImpl));
-    for (const issue of page.issues.slice(0, MAX_ISSUES - issues.length)) {
+    const page = issuePage.parse(await jira.get(path));
+    const own = page.issues.filter((i) => i.key.startsWith(`${projectKey}-`));
+    for (const issue of own.slice(0, MAX_ISSUES - issues.length)) {
       const f = issue.fields;
       issues.push({
         key: issue.key,
@@ -138,17 +95,54 @@ export async function activeSprint(
       });
     }
     const token = page.nextPageToken;
-    if (issues.length >= MAX_ISSUES || !token) break;
+    if (issues.length >= MAX_ISSUES || !token) return issues;
     if (seenTokens.has(token)) throw new Error('Jira repeated a sprint page token');
     seenTokens.add(token);
     if (seenTokens.size >= MAX_PAGES) throw new Error(`Jira sent more than ${MAX_PAGES} sprint pages`);
     path = `${firstPage}&nextPageToken=${encodeURIComponent(token)}`;
   }
+}
 
-  return {
-    name: sprint.name,
-    goal: sprint.goal?.trim() || null,
-    endDate: sprint.endDate ? new Date(sprint.endDate) : null,
-    issues,
-  };
+/** Null for a board that doesn't use sprints. */
+async function activeSprintsOf(jira: JiraReader, boardId: number): Promise<z.infer<typeof sprints>['values'] | null> {
+  try {
+    return sprints.parse(await jira.get(`/rest/agile/1.0/board/${boardId}/sprint?state=active`)).values;
+  } catch (error) {
+    // Kanban boards answer 400 here.
+    if (error instanceof JiraApiError && error.status === 400) return null;
+    throw error;
+  }
+}
+
+/** The project's active sprint and its issues. Null when its boards have no active sprint with any. */
+export async function activeSprint(jira: JiraReader, projectKey: string): Promise<SprintSnapshot | null> {
+  const found = await boardsOf(jira, projectKey);
+  if (found.length === 0) throw new UserError(`${projectKey} has no Jira board I can see.`);
+  // Boards of team-managed projects have the type "simple", with sprints or without.
+  const scrumFirst = found.filter((b) => b.type !== 'kanban').sort((a, b) => Number(b.type === 'scrum') - Number(a.type === 'scrum'));
+  const boardsToCheck = scrumFirst.length > 0 ? scrumFirst.slice(0, MAX_BOARDS) : found.slice(0, 1);
+
+  // Several projects can share a board. A sprint without this one's issues belongs to the others, name and goal included.
+  const checked = new Set<number>();
+  let usesSprints = false;
+  for (const board of boardsToCheck) {
+    const active = await activeSprintsOf(jira, board.id);
+    if (!active) continue;
+    usesSprints = true;
+    for (const sprint of active) {
+      if (checked.has(sprint.id)) continue;
+      if (checked.size >= MAX_SPRINTS) return null;
+      checked.add(sprint.id);
+      const issues = await issuesIn(jira, sprint.id, projectKey);
+      if (issues.length === 0) continue;
+      return {
+        name: sprint.name,
+        goal: sprint.goal?.trim() || null,
+        endDate: sprint.endDate ? new Date(sprint.endDate) : null,
+        issues,
+      };
+    }
+  }
+  if (!usesSprints) throw new UserError(`${projectKey}'s board doesn't use sprints.`);
+  return null;
 }

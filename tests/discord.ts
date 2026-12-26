@@ -55,6 +55,17 @@ export interface FakeButton {
   message: FakeMessage;
 }
 
+export interface FakeLink {
+  label: string;
+  url: string;
+}
+
+export interface FakeMenu {
+  customId: string;
+  options: { label: string; value: string; description?: string }[];
+  message: FakeMessage;
+}
+
 export class FakeUser {
   readonly id = snowflake();
   readonly createdAt = new Date('2020-01-01T00:00:00Z');
@@ -179,6 +190,7 @@ export class FakeMessage {
   readonly id = snowflake();
   readonly partial = false;
   readonly createdAt = new Date();
+  readonly createdTimestamp = this.createdAt.getTime();
   readonly attachments = new Collection<string, never>();
   /** For assertions: emoji lobo reacted with. */
   readonly loboReactions: string[] = [];
@@ -214,12 +226,32 @@ export class FakeMessage {
   get text(): string {
     return textOf(this.payload);
   }
+  get embeds(): APIEmbed[] {
+    return (this.payload.embeds ?? []).map((e) => json<APIEmbed>(e));
+  }
+  private get components() {
+    type Component = {
+      type: ComponentType;
+      custom_id?: string;
+      label?: string;
+      url?: string;
+      emoji?: { name?: string };
+      options?: FakeMenu['options'];
+    };
+    return (this.payload.components ?? []).flatMap((row) => json<{ components: Component[] }>(row).components);
+  }
   get buttons(): FakeButton[] {
-    type Row = { components: { type: ComponentType; custom_id?: string; label?: string; emoji?: { name?: string } }[] };
-    return (this.payload.components ?? [])
-      .flatMap((row) => json<Row>(row).components)
+    return this.components
       .filter((c) => c.type === ComponentType.Button && c.custom_id)
       .map((c) => ({ customId: c.custom_id!, label: c.label ?? c.emoji?.name ?? '', message: this }));
+  }
+  /** Buttons that open a page. Discord never tells lobo about a click on one. */
+  get links(): FakeLink[] {
+    return this.components.filter((c) => c.url).map((c) => ({ label: c.label ?? '', url: c.url! }));
+  }
+  get menu(): FakeMenu | null {
+    const menu = this.components.find((c) => c.type === ComponentType.StringSelect);
+    return menu ? { customId: menu.custom_id!, options: menu.options ?? [], message: this } : null;
   }
   inGuild(): boolean {
     return true;
@@ -246,10 +278,17 @@ export class FakeChannel {
   private readonly all = new Collection<string, FakeMessage>();
   readonly messages = {
     cache: this.all,
-    fetch: async (id: string): Promise<FakeMessage> => {
-      const message = this.all.get(id);
+    fetch: (async (wanted: string | { limit: number; before?: string }) => {
+      if (typeof wanted !== 'string') {
+        const older = [...this.all].filter(([id]) => !wanted.before || BigInt(id) < BigInt(wanted.before));
+        return new Collection(older.reverse().slice(0, wanted.limit));
+      }
+      const message = this.all.get(wanted);
       if (!message) throw apiError(RESTJSONErrorCodes.UnknownMessage);
       return message;
+    }) as {
+      (id: string): Promise<FakeMessage>;
+      (options: { limit: number; before?: string }): Promise<Collection<string, FakeMessage>>;
     },
     delete: async (id: string): Promise<void> => {
       if (!this.all.delete(id)) throw apiError(RESTJSONErrorCodes.UnknownMessage);
@@ -442,7 +481,7 @@ export class BotInteraction {
   refuse: ((payload: Payload) => Error) | null = null;
 
   constructor(
-    private readonly kind: 'command' | 'button' | 'modal',
+    private readonly kind: 'command' | 'button' | 'modal' | 'select',
     readonly member: FakeMember,
     readonly channel: FakeChannel,
     readonly message: FakeMessage | null = null,
@@ -471,6 +510,12 @@ export class BotInteraction {
   get text(): string {
     return this.answers.map(textOf).join('\n');
   }
+  /** lobo's latest answer, with whatever can be clicked on it. */
+  get answer(): FakeMessage {
+    const payload = this.answers.at(-1);
+    if (!payload) throw new Error('lobo has not answered');
+    return new FakeMessage(this.channel, this.client.user, payload);
+  }
   /** For assertions: whether only the person who asked can see the answer. */
   get ephemeral(): boolean {
     return this.answers.length > 0 && this.answers.every((a) => a.flags === MessageFlags.Ephemeral);
@@ -489,7 +534,7 @@ export class BotInteraction {
     return this.kind === 'button';
   }
   isStringSelectMenu(): boolean {
-    return false;
+    return this.kind === 'select';
   }
   isModalSubmit(): boolean {
     return this.kind === 'modal';

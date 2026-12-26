@@ -1,8 +1,11 @@
 import type { Env } from '../../../env.js';
+import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { log } from '../../../core/log.js';
 import { prisma } from '../../../db.js';
+import team from '../../team/index.js';
 import { upcomingWithin } from '../../team/lib/deadlines.js';
-import { activeSprint, type SprintSnapshot } from '../../team/lib/jiraApi.js';
+import { followedSprint } from '../../team/lib/followedSprint.js';
+import { connectedJira } from '../../team/lib/jiraConnection.js';
 import { sprintSummaryLine } from '../../team/lib/sprint.js';
 import { feedKeys } from '../../team/lib/stats.js';
 
@@ -41,24 +44,19 @@ export function buildPrompt(history: readonly ChatLine[], asker: string, questio
   return chat ? `Recent messages in this channel, oldest first:\n${chat}\n\n${ask}` : ask;
 }
 
-export type SprintLoader = (jira: NonNullable<Env['jira']>, project: string) => Promise<SprintSnapshot | null>;
-
 /**
  * A short, read-only view of the team's project for the AI: sprint, deadlines, recent dev activity.
  * Null when the server doesn't track anything. Each part is best-effort.
  */
-export async function projectSnapshot(
-  guildId: string,
-  jira: Env['jira'],
-  now = new Date(),
-  loadSprint: SprintLoader = activeSprint,
-): Promise<string | null> {
+export async function projectSnapshot(guildId: string, env: Env, now = new Date()): Promise<string | null> {
   const parts: string[] = [];
   const keys = await feedKeys(guildId);
 
-  if (jira && keys.jira.length === 1) {
+  if (keys.jira.length === 1) {
     try {
-      const sprint = await loadSprint(jira, keys.jira[0]!);
+      // Managers turn Team tools off to stop using their Jira login, so chat can't keep using it.
+      const jira = (await isModuleEnabled(guildId, team)) ? await connectedJira(env, guildId) : null;
+      const sprint = jira && (await followedSprint(jira, guildId, keys.jira[0]!));
       if (sprint) {
         const open = sprint.issues
           .filter((i) => i.category !== 'done')

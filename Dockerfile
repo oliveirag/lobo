@@ -19,4 +19,4 @@ COPY --from=build /app/dist ./dist
 # Prisma refuses to start again after a migration was cut off. These are safe to rerun, so clear that first.
 # It fails when there is nothing to clear, which is fine.
 # exec so node receives SIGTERM from Railway directly.
-CMD ["sh", "-c", "for m in 20261223231500_module_choices 20261224190000_private_feeds; do npx prisma migrate resolve --rolled-back $m >/dev/null 2>&1; done; npx prisma migrate deploy && (node dist/deploy.js || echo 'command deploy failed, starting anyway') && exec node dist/index.js"]
+CMD ["sh", "-c", "for m in 20261223231500_module_choices 20261224190000_private_feeds 20261225070000_jira_sign_in; do npx prisma migrate resolve --rolled-back $m >/dev/null 2>&1; done; npx prisma migrate deploy && (node dist/deploy.js || echo 'command deploy failed, starting anyway') && exec node dist/index.js"]

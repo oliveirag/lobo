@@ -1,11 +1,18 @@
+import type { JiraConnection } from '@prisma/client';
 import { ChannelType, MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
 import { configSection } from '../../core/define.js';
 import { info, ok } from '../../core/embeds.js';
 import { UserError } from '../../core/errors.js';
+import { log } from '../../core/log.js';
 import { prisma } from '../../db.js';
+import type { Env } from '../../env.js';
 import { canPost } from '../dev/lib/feeds.js';
+import { signInUrl } from './lib/atlassian.js';
 import { refreshBoard } from './lib/deadlines.js';
 import { configureDigest, disableDigest, scheduleNextDigest } from './lib/digest.js';
+import { JiraDown, NeedsReconnect, UNAVAILABLE, connectedJira, findJira, jiraSetup } from './lib/jiraConnection.js';
+import { renderPanel, siteLabel } from './lib/jiraPanel.js';
+import { startSignIn } from './lib/jiraSignIn.js';
 import { getSettings, updateSettings } from './lib/settings.js';
 import { scheduleNextOpen } from './lib/standups.js';
 import { csvDays, formatDays, isValidTimeZone, parseClock, stamp, weekdayLabel } from './lib/time.js';
@@ -22,6 +29,41 @@ function postableChannel(interaction: ChatInputCommandInteraction<'cached'>) {
     throw new UserError(`I can't post in ${channel}. I need View Channel, Send Messages, and Embed Links there.`);
   }
   return channel;
+}
+
+/** Asks Jira, because a login can stop working without anyone here doing anything. */
+async function jiraStatus(env: Env, guildId: string, connection: JiraConnection | null): Promise<string> {
+  if (!connection) return jiraSetup(env) ? "Jira isn't connected." : UNAVAILABLE;
+  const site = `Connected to ${siteLabel({ name: connection.siteName, url: connection.siteUrl })}`;
+  try {
+    await (await connectedJira(env, guildId))?.get('/rest/api/3/myself');
+    return `${site}.`;
+  } catch (error) {
+    if (error instanceof NeedsReconnect) return `${site}, but Jira doesn't accept this login anymore. Sign in again to fix it.`;
+    if (error instanceof JiraDown) return `${site}, but I couldn't reach it just now.`;
+    if (!jiraSetup(env)) return `${site}, but I can't use it. ${UNAVAILABLE}`;
+    // Whatever it is, managers still need the buttons to change the site or disconnect it.
+    if (!(error instanceof UserError)) log.warn('team: checking a Jira connection failed', error);
+    return `${site}, but Jira won't let me read it. Sign in again or pick another site.`;
+  }
+}
+
+async function showJira(interaction: ChatInputCommandInteraction<'cached'>, env: Env): Promise<void> {
+  await interaction.deferReply({ flags: MessageFlags.Ephemeral });
+  const { guild, user } = interaction;
+  const connection = await findJira(guild.id);
+  const status = await jiraStatus(env, guild.id, connection);
+  const setup = jiraSetup(env);
+  const link =
+    setup &&
+    signInUrl(setup.app, setup.callback, startSignIn({ guildId: guild.id, guildName: guild.name, userId: user.id, userName: user.username }).state);
+  try {
+    await interaction.editReply(renderPanel({ status, connected: connection !== null, link }));
+  } catch (error) {
+    // Discord's error carries the whole reply, sign-in link included, so only its code can be logged.
+    log.warn(`couldn't show a Jira sign-in link to a manager (Discord error ${String((error as { code?: unknown }).code)})`);
+    throw new UserError("I couldn't show you the link to connect Jira. Try again.");
+  }
 }
 
 const next = (at: Date | null): string => (at ? ` Next one ${stamp(at, 'f')}.` : '');
@@ -66,6 +108,7 @@ export default configSection({
           .setDescription('Timezone for standups, the digest, and dates you type.')
           .addStringOption((o) => o.setName('zone').setDescription('Like America/New_York').setRequired(true)),
       )
+      .addSubcommand((s) => s.setName('jira').setDescription('Connect or disconnect Jira, for sprints and finding people by email.'))
       .addSubcommand((s) => s.setName('show').setDescription('Show Team tools settings.')),
 
   async run({ interaction, env }) {
@@ -121,8 +164,12 @@ export default configSection({
         await reply(`Timezone set to ${zone}.`);
         return;
       }
+      case 'jira':
+        await showJira(interaction, env);
+        return;
       default: {
         const s = await getSettings(guildId);
+        const jira = await findJira(guildId);
         const standup = s.standupChannelId
           ? `<#${s.standupChannelId}> ${formatDays(csvDays(s.standupDays))} at ${s.standupTime}, summary after ${s.standupWindowHours}h`
           : 'off (turn on with /standup config)';
@@ -131,6 +178,7 @@ export default configSection({
           `**Standups** ${standup}`,
           `**Digest** ${s.digestChannelId ? `<#${s.digestChannelId}> ${weekdayLabel(s.digestDay)} at ${s.digestTime}${s.aiDigest ? ', with AI summary' : ''}` : 'off'}`,
           `**Deadlines** ${s.deadlineChannelId ? `<#${s.deadlineChannelId}>` : 'no channel, so no reminders'}`,
+          `**Jira** ${jira ? siteLabel({ name: jira.siteName, url: jira.siteUrl }) : 'not connected (connect with /config team jira)'}`,
           `**Team** ${await prisma.sdMember.count({ where: { guildId } })} linked`,
         ];
         await interaction.reply({ embeds: [info(lines.join('\n'), 'Team tools')], flags: MessageFlags.Ephemeral });
@@ -145,6 +193,7 @@ export default configSection({
       `${team} linked`,
       s.standupChannelId ? `standups ${formatDays(csvDays(s.standupDays))} ${s.standupTime}` : 'standups off',
       s.digestChannelId ? `digest ${weekdayLabel(s.digestDay)} ${s.digestTime}` : 'digest off',
+      (await findJira(guildId)) ? 'Jira connected' : 'Jira not connected',
     ].join(' · ');
   },
 });

@@ -11,9 +11,10 @@ import { buildRegistry, loadModules } from '../src/core/loader.js';
 import { log } from '../src/core/log.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import type { Registry } from '../src/core/types.js';
-import type { Env } from '../src/env.js';
+import { useEnv, type Env } from '../src/env.js';
 import type { Webhook } from '../src/modules/dev/lib/connections.js';
 import { signBody } from '../src/modules/dev/lib/signature.js';
+import { FakeAtlassian, type FakeAccount } from './atlassian.js';
 import { resetDb } from './db.js';
 import {
   FakeChannel,
@@ -25,11 +26,12 @@ import {
   FakeServer,
   FakeUser,
   type FakeButton,
+  type FakeMenu,
 } from './discord.js';
 import { testEnv } from './helpers.js';
 
 const MODULES = fileURLToPath(new URL('../src/modules', import.meta.url));
-const ATLASSIAN = 'https://lobo-test.atlassian.net';
+const GEMINI = 'https://generativelanguage.googleapis.com';
 const PUBLIC_URL = 'https://lobo.test';
 /** Made up, and only ever used here. */
 const ENCRYPTION_KEY = Buffer.alloc(32, 'test key ');
@@ -42,32 +44,41 @@ export function webhookIn(reply: { text: string }): Webhook {
   return { url, secret };
 }
 
+/** Finds the sign-in link in lobo's reply, like a manager would. */
+export function signInLink(reply: { answer: FakeMessage }): string {
+  const link = reply.answer.links[0];
+  if (!link) throw new Error(`No sign-in link in: ${reply.answer.text}`);
+  return link.url;
+}
+
+export function buttonIn(message: FakeMessage, label: string): FakeButton {
+  const button = message.buttons.find((b) => b.label === label);
+  if (!button) throw new Error(`No button ${label} in: ${message.text}`);
+  return button;
+}
+
 type OptionValue = string | number | boolean | FakeUser | FakeMember | FakeChannel | FakeRole;
 type Options = Record<string, OptionValue>;
 
 /**
- * The whole bot on the real test database, wired like src/index.ts, with Discord and Atlassian faked.
+ * The whole bot on the real test database, wired like src/index.ts, with Discord, Atlassian and Gemini faked.
  * Starts from an empty database. Call `stop()` after each test: it throws if a handler logged an error
  * or anything tried to reach the internet.
  */
 export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
   await resetDb();
+  const atlassian = new FakeAtlassian();
   return new TestBot(
     buildRegistry(await loadModules(MODULES, null)),
-    testEnv({
-      ownerIds: [],
-      encryptionKey: ENCRYPTION_KEY,
-      publicUrl: PUBLIC_URL,
-      jira: { baseUrl: ATLASSIAN, email: 'lobo@example.com', token: 'token' },
-      ...overrides,
-    }),
+    testEnv({ ownerIds: [], encryptionKey: ENCRYPTION_KEY, publicUrl: PUBLIC_URL, atlassian: atlassian.app, ...overrides }),
+    atlassian,
   );
 }
 
 export class TestBot {
   readonly client = new FakeClient();
-  /** Answers requests to Atlassian. */
-  atlassian: ((url: URL, init?: RequestInit) => Response | Promise<Response>) | null = null;
+  /** Everything lobo sent to Gemini, oldest first. It always answers "woof". */
+  readonly toGemini: string[] = [];
   /** Errors lobo logged. Empty it in a test that expects some. */
   readonly errors: unknown[][] = [];
   /** Everything lobo logged, errors included. */
@@ -83,7 +94,9 @@ export class TestBot {
   constructor(
     private readonly registry: Registry,
     private readonly env: Env,
+    readonly atlassian: FakeAtlassian,
   ) {
+    useEnv(env);
     this.logSpies = [
       vi.spyOn(log, 'error').mockImplementation((...args) => {
         this.logs.push(args);
@@ -112,7 +125,12 @@ export class TestBot {
   }
 
   private async request(url: URL, init?: RequestInit): Promise<Response> {
-    if (url.origin === ATLASSIAN && this.atlassian) return this.atlassian(url, init);
+    const answer = await this.atlassian.handle(url, init);
+    if (answer) return answer;
+    if (url.origin === GEMINI && this.env.gemini) {
+      this.toGemini.push(String(init?.body));
+      return Response.json({ candidates: [{ content: { parts: [{ text: 'woof' }] } }] });
+    }
     // Recorded as well as thrown, because some features catch a failed request.
     const error = new Error(`Unexpected request to ${url.origin}${url.pathname}`);
     this.errors.push([error]);
@@ -157,6 +175,22 @@ export class TestBot {
     });
     await this.client.emit(Events.InteractionCreate, interaction);
     return interaction;
+  }
+
+  async choose(member: FakeMember, menu: FakeMenu, ...values: string[]) {
+    const interaction = Object.assign(new BotInteraction('select', member, menu.message.channel, menu.message), {
+      customId: menu.customId,
+      values,
+    });
+    await this.client.emit(Events.InteractionCreate, interaction);
+    return interaction;
+  }
+
+  /** Someone writes a message, and lobo sees it. */
+  async say(member: FakeMember, content: string, channel = member.guild.channel('general')): Promise<FakeMessage> {
+    const message = channel.post(member, content);
+    await this.client.emit(Events.MessageCreate, message);
+    return message;
   }
 
   /** Sends a form lobo opened from a button on `message`. */
@@ -232,6 +266,43 @@ export class TestBot {
     const body = JSON.stringify(payload);
     return this.post(url, body, { 'content-type': 'application/json', ...headers(body) });
   }
+  /** Opens a page of lobo's in a browser. `address` is where it ends up, `code` the one it shows for connecting Jira, if any. */
+  async browse(url: string) {
+    let address = url.replace(PUBLIC_URL, '');
+    let response = await this.http.inject({ method: 'GET', url: address });
+    if (response.statusCode === 303) {
+      address = String(response.headers.location);
+      response = await this.http.inject({ method: 'GET', url: address });
+    }
+    const text = response.body
+      .replace(/<style>.*?<\/style>/gs, '')
+      .replace(/<[^>]+>/g, ' ')
+      .replace(/&#39;/g, "'")
+      .replace(/\s+/g, ' ')
+      .trim();
+    return { address, status: response.statusCode, headers: response.headers, html: response.body, text, code: /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/.exec(text)?.[0] ?? null };
+  }
+
+  /** Asks for a page without its content, like some link checkers do. */
+  peek(url: string) {
+    return this.http.inject({ method: 'HEAD', url: url.replace(PUBLIC_URL, '') });
+  }
+
+  /** Types a code into the form behind "Enter code" on `message`. */
+  async enterCode(member: FakeMember, message: FakeMessage, code: string) {
+    const { modal } = await this.click(member, buttonIn(message, 'Enter code'));
+    if (!modal) throw new Error('lobo opened no form');
+    return this.submit(member, { customId: modal.custom_id, message }, { code });
+  }
+
+  /** The whole way a manager connects Jira, up to lobo's answer to the code. */
+  async connectJira(member: FakeMember, account: FakeAccount) {
+    const panel = await this.command(member, 'config team jira');
+    const page = await this.browse(this.atlassian.signIn(signInLink(panel), account));
+    if (!page.code) throw new Error(`No code on the page: ${page.text}`);
+    return this.enterCode(member, panel.answer, page.code);
+  }
+
   /** Any POST to lobo's HTTP server, exactly as given. */
   post(url: string, body: string | Readable, headers: Record<string, string>) {
     return this.http.inject({ method: 'POST', url: url.replace(PUBLIC_URL, ''), payload: body, headers });

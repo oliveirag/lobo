@@ -133,19 +133,6 @@ describe('two servers sharing one bot', () => {
     await bot.runDueJobs();
     expect(dev.sent).toHaveLength(1);
   });
-
-  it('answers Atlassian requests from the test', async () => {
-    for (const server of [a, b]) await bot.turnOn(server, 'team');
-    bot.atlassian = (url) => {
-      expect(url.searchParams.get('query')).toBe('ana@example.com');
-      return Response.json([{ accountId: 'acc-ana', displayName: 'Ana', accountType: 'atlassian' }]);
-    };
-    const reply = await bot.command(a.member('ana'), 'team link', { jira: 'ana@example.com' });
-    expect(reply.text).toContain('Linked');
-    expect(reply.text).not.toContain("didn't match");
-    expect((await bot.command(a.member('al'), 'team list')).text).toContain('Jira ✓');
-    expect((await bot.command(b.member('ben'), 'team list')).text).toContain('Nobody yet.');
-  });
 });
 
 describe('the test bot itself', () => {

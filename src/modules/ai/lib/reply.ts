@@ -30,7 +30,7 @@ export async function checkGate(
 
 export interface AnswerInput {
   guildId: string;
-  jira: Env['jira'];
+  env: Env;
   generate: Generate;
   history: readonly ChatLine[];
   asker: string;
@@ -40,7 +40,7 @@ export interface AnswerInput {
 export async function answer(input: AnswerInput): Promise<string> {
   let context: string | null = null;
   try {
-    context = await projectSnapshot(input.guildId, input.jira);
+    context = await projectSnapshot(input.guildId, input.env);
   } catch (error) {
     log.warn('ai: project snapshot failed', error);
   }

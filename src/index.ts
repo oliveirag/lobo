@@ -10,9 +10,9 @@ import { buildRegistry, loadModules } from './core/loader.js';
 import { log } from './core/log.js';
 import { Scheduler } from './core/scheduler.js';
 import { prisma } from './db.js';
-import { parseEnv } from './env.js';
+import { parseEnv, useEnv } from './env.js';
 
-const env = parseEnv(process.env);
+const env = useEnv(parseEnv(process.env));
 const skipped: string[] = [];
 const registry = buildRegistry(await loadModules(fileURLToPath(new URL('./modules', import.meta.url)), env.enabledModules, skipped));
 log.info(`Loaded modules: ${registry.modules.map((m) => m.meta.name).join(', ')}`);
@@ -20,6 +20,8 @@ if (skipped.length > 0) log.warn(`Skipped modules (not in ENABLED_MODULES): ${sk
 
 if (!env.encryptionKey || !env.publicUrl) {
   log.warn("Servers can't connect GitHub or Jira: ENCRYPTION_KEY or PUBLIC_URL is missing or malformed");
+} else if (!env.atlassian) {
+  log.warn("Servers can't connect Jira for sprints: ATLASSIAN_CLIENT_ID or ATLASSIAN_CLIENT_SECRET is missing");
 }
 
 const client = new Client({

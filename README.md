@@ -81,9 +81,10 @@ got its own webhook, run it once for each source to connect them.
 Each server can receive 300 deliveries a minute from each source, up to 5 MB each and 30 MB together. GitHub doesn't resend what
 lobo refuses. Jira resends only when lobo is busy or broken, up to five times, minutes apart.
 
-If you host lobo yourself, this needs two variables. Without them GitHub and Jira can't be connected, and everything else works.
+If you host lobo yourself, this needs two variables. Without them GitHub and Jira can't be connected, and everything else works. The sprint has
+two more, see [Connecting Jira](#connecting-jira).
 
-- `ENCRYPTION_KEY`: 64 hex characters from `openssl rand -hex 32`. It encrypts the saved secrets. If you lose or change it, every server has to reconnect.
+- `ENCRYPTION_KEY`: 64 hex characters from `openssl rand -hex 32`. It encrypts the saved secrets and logins. If you lose or change it, every server has to reconnect.
 - `PUBLIC_URL`: where the internet reaches lobo, like `https://<your-railway-domain>`.
 
 To ping a role when a workflow fails: `/config dev failure-ping role:@Devs` (run it with no role to turn it off).
@@ -103,7 +104,8 @@ from the GitHub and Jira events above, so set those feeds up first.
 - `/meeting create title date time [length] [weekly] [location] [channel]`: posts RSVP buttons, creates a
   Discord event (needs Manage Events), and pings everyone going or maybe 1 hour and 10 minutes before.
   Weekly meetings post next week's copy when they start. `/meeting list`, `/meeting cancel id`.
-- `/sprint [project]`: the active sprint's to do, in progress, and done, with who owns what.
+- `/sprint [project]`: the active sprint's to do, in progress, and done, with who owns what. Only for Jira projects the
+  server follows. Needs Jira connected, see below.
 - `/progress [member] [days]`: commits, PRs, reviews, Jira issues done, and standup attendance.
 - `/standup config channel time [days] [summary-after]`: posts a standup with a button that opens a form (done,
   today, blockers). The summary posts later and flags who's missing and who's blocked. `/standup off` stops it,
@@ -115,11 +117,33 @@ Settings live in `/config team`:
 - `digest-ai enabled`: adds a short AI-written status paragraph on top of the digest (needs `GEMINI_API_KEY`).
 - `deadlines channel`: where deadline reminders and the board go.
 - `timezone zone`: for schedules and the dates people type. Defaults to America/New_York.
+- `jira`: connects the server's Jira, shows which site is connected, or disconnects it.
 - `show`: current settings.
 
-`/sprint` and Jira email lookup in `/team link` need read-only API access: set `JIRA_BASE_URL`
-(`https://<site>.atlassian.net`), `JIRA_EMAIL`, and `JIRA_API_TOKEN` (from id.atlassian.com, API tokens).
-Without them, people can paste their Jira profile link into `/team link` instead of an email.
+### Connecting Jira
+
+`/sprint`, the sprint in chat, and finding people by email in `/team link` read from the Jira the server is connected to.
+
+1. A manager runs `/config team jira`, presses **Connect Jira** and signs in at Atlassian. The link is only for them, works
+   once, and lasts 10 minutes.
+2. The page shows a code. They press **Enter code** in Discord and type it in. With several Jira sites, they then pick one.
+
+lobo only gets read access, to what that person can see. Members only see sprints of projects the server follows with
+`/config dev add`, and only that project's issues. If another Jira site sends the updates for a project, `/sprint` refuses
+it. **Disconnect** deletes the saved login. If Jira stops accepting it, or nothing used it for 90 days, a manager has to
+sign in again.
+
+Without Jira connected, people can paste their Jira profile link into `/team link` instead of an email.
+
+If you host lobo yourself, this also needs `ENCRYPTION_KEY` and `PUBLIC_URL` from above, and an app at
+[Atlassian](https://developer.atlassian.com/console/myapps/) (OAuth 2.0, resource-level access):
+
+- Callback URL: `https://<your-railway-domain>/connect/jira`.
+- Jira API permissions: `read:jira-user`, `read:board-scope:jira-software`, `read:project:jira`,
+  `read:sprint:jira-software`, `read:issue-details:jira` and `read:jql:jira`.
+- `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`: from the app's settings.
+
+Until you turn on sharing for the app, only your own Atlassian account can sign in.
 
 ## AI
 
@@ -128,7 +152,8 @@ default `gemini-2.5-flash`).
 
 - `/ask question`: answers in the channel. It reads the last 15 messages there for context.
 - @mention lobo in your message to talk to it. Replying to one of its messages without tagging it gets no answer.
-- It also sees the server's deadlines, and the active sprint and recent activity from its feeds.
+- It also sees the server's deadlines, recent activity from its feeds, and the active sprint if Jira is connected and
+  Team tools are on.
 
 It's on in every channel. Turn it off in one with `/config ai channel #channel enabled:false` (threads follow
 their channel). `/config ai cooldown seconds` sets the per-person wait (default 20s, owners skip it).

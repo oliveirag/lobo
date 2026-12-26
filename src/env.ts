@@ -10,9 +10,8 @@ const schema = z.object({
   OWNER_IDS: z.string().default(''),
   ENCRYPTION_KEY: z.string().optional(),
   PUBLIC_URL: z.string().optional(),
-  JIRA_BASE_URL: z.string().optional(),
-  JIRA_EMAIL: z.string().optional(),
-  JIRA_API_TOKEN: z.string().optional(),
+  ATLASSIAN_CLIENT_ID: z.string().optional(),
+  ATLASSIAN_CLIENT_SECRET: z.string().optional(),
   GEMINI_API_KEY: z.string().optional(),
   GEMINI_MODEL: z.string().optional(),
   NODE_ENV: z.enum(['development', 'production', 'test']).default('development'),
@@ -31,10 +30,15 @@ export interface Env {
   encryptionKey?: Buffer;
   /** Where the internet reaches lobo, like "https://lobo.example". */
   publicUrl?: string;
-  /** Read-only Jira REST access for /sprint and /team link. All three or none. */
-  jira?: { baseUrl: string; email: string; token: string };
+  /** lobo's own app at Atlassian, which managers sign in through to connect Jira. Both values or none. */
+  atlassian?: AtlassianApp;
   /** Gemini access for the AI module. Unset means AI replies are off. */
   gemini?: GeminiAccess;
+}
+
+export interface AtlassianApp {
+  clientId: string;
+  clientSecret: string;
 }
 
 export interface GeminiAccess {
@@ -53,13 +57,10 @@ const csv = (value: string | undefined): string[] =>
 // Pasted dashboard values often carry quotes or a trailing newline.
 const clean = (value: string | undefined): string => (value ?? '').trim().replace(/^(['"])([\s\S]*)\1$/, '$2').trim();
 
-function jiraAccess(baseUrl?: string, email?: string, token?: string): Env['jira'] {
-  // Tokens never contain whitespace; a space inside one is left over from copying a wrapped line.
-  const [b, e, t] = [clean(baseUrl), clean(email), clean(token).replace(/\s+/g, '')];
-  if (!b || !e || !t) return undefined;
-  // Keep only the site: "https://x.atlassian.net/jira/your-work" becomes "https://x.atlassian.net".
-  const site = /^https?:\/\/[^/]+/i.exec(b)?.[0] ?? b.replace(/\/+$/, '');
-  return { baseUrl: site, email: e, token: t };
+function atlassianApp(id?: string, secret?: string): AtlassianApp | undefined {
+  // Neither contains whitespace; a space inside one is left over from copying a wrapped line.
+  const [clientId, clientSecret] = [id, secret].map((value) => clean(value).replace(/\s+/g, ''));
+  return clientId && clientSecret ? { clientId, clientSecret } : undefined;
 }
 
 /** 32 bytes as 64 hex characters, from `openssl rand -hex 32`. */
@@ -81,12 +82,17 @@ function publicUrl(value: string | undefined): string | undefined {
   }
 }
 
-let cached: Env | undefined;
+let current: Env | undefined;
 
-/** The process env, parsed once. For events and jobs, which aren't handed the env like commands are. */
+/** Makes this the env that events and jobs get from `processEnv`. */
+export function useEnv(env: Env): Env {
+  current = env;
+  return env;
+}
+
+/** For events and jobs, which aren't handed the env like commands are. */
 export function processEnv(): Env {
-  cached ??= parseEnv(process.env);
-  return cached;
+  return current ?? useEnv(parseEnv(process.env));
 }
 
 export function parseGemini(raw: Record<string, string | undefined>): GeminiAccess | undefined {
@@ -114,7 +120,7 @@ export function parseEnv(raw: Record<string, string | undefined>): Env {
     isProduction: e.NODE_ENV === 'production',
     encryptionKey: encryptionKey(e.ENCRYPTION_KEY),
     publicUrl: publicUrl(e.PUBLIC_URL),
-    jira: jiraAccess(e.JIRA_BASE_URL, e.JIRA_EMAIL, e.JIRA_API_TOKEN),
+    atlassian: atlassianApp(e.ATLASSIAN_CLIENT_ID, e.ATLASSIAN_CLIENT_SECRET),
     gemini: parseGemini({ GEMINI_API_KEY: e.GEMINI_API_KEY, GEMINI_MODEL: e.GEMINI_MODEL }),
   };
 }

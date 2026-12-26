@@ -149,6 +149,20 @@ model SdMember {
   @@id([guildId, userId])
 }
 
+// The Jira site a server signed in to. Read-only, for sprints and finding people by email.
+model JiraConnection {
+  guildId   String   @id
+  // Atlassian's id for the site.
+  cloudId   String
+  siteName  String
+  // Like "https://acme.atlassian.net".
+  siteUrl   String
+  // The access and renewal tokens, encrypted. See core/secrets.ts.
+  login     String
+  createdAt DateTime @default(now())
+  updatedAt DateTime @updatedAt
+}
+
 // Per-guild Team tools settings.
 model SdSettings {
   guildId            String   @id
