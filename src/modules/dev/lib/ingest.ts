@@ -4,7 +4,7 @@ import { scheduleJob } from '../../../core/scheduler.js';
 import { prisma } from '../../../db.js';
 import dev from '../index.js';
 import { feedChannel } from './feeds.js';
-import { MAX_DETAIL, MAX_TITLE, clip } from './text.js';
+import { MAX_TITLE, clip } from './text.js';
 import { NOTIFY_KINDS, type NormalizedEvent } from './types.js';
 
 export const NOTIFY_JOB = 'dev.notify';
@@ -12,6 +12,11 @@ export const NOTIFY_JOB = 'dev.notify';
 export interface NotifyPayload {
   feedEventId: number;
   channelId: string;
+  /**
+   * Its event's details were made safe to show as Markdown when they were saved.
+   * Jobs queued before lobo did that don't have it.
+   */
+  detailIsSafe?: true;
 }
 
 export interface Delivery {
@@ -68,7 +73,10 @@ const MAX_NAME = 200;
 const MAX_STREAM = 500;
 const MAX_URL = 2_048;
 
-/** Cuts an event down to what lobo can show, so one server can't fill the database with huge payloads. */
+/**
+ * Cuts an event down to what lobo can show, so one server can't fill the database with huge payloads.
+ * Its details already fit. Cutting them here could leave half a link.
+ */
 function trimmed(e: NormalizedEvent): NormalizedEvent {
   return {
     ...e,
@@ -76,7 +84,6 @@ function trimmed(e: NormalizedEvent): NormalizedEvent {
     actorName: e.actorName && clip(e.actorName, MAX_NAME),
     title: clip(e.title, MAX_TITLE),
     url: e.url && e.url.length <= MAX_URL ? e.url : null,
-    detail: e.detail && clip(e.detail, MAX_DETAIL),
     stream: e.stream && clip(e.stream, MAX_STREAM),
   };
 }
@@ -129,7 +136,7 @@ async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Dat
           },
         });
         if (!channelId) continue;
-        const payload: NotifyPayload = { feedEventId: row.id, channelId };
+        const payload: NotifyPayload = { feedEventId: row.id, channelId, detailIsSafe: true };
         await scheduleJob(NOTIFY_JOB, now, payload, guildId, tx);
         queued++;
       }

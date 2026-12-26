@@ -2,6 +2,9 @@
 export const MAX_TITLE = 256;
 export const MAX_DETAIL = 4_096;
 
+/** The most room a name, status or branch gets inside a post's details. */
+export const MAX_PART = 200;
+
 /** Never leaves half an emoji at the cut, because the database refuses it. */
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
@@ -19,14 +22,15 @@ const INVISIBLE = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\
 const LINE_BREAK = /[\r\n\u2028\u2029]/;
 
 /**
- * Text someone else wrote, made to show in Discord exactly as they wrote it, on one line and in at most `max` characters.
+ * Text someone else wrote, made to show in Discord exactly as they wrote it, in at most `max` characters.
+ * It becomes one line, unless `lines` keeps the breaks.
  * discord.js's own `escapeMarkdown` leaves links, mentions and more working.
  * Not for an embed's author or footer: Discord shows those as they are, backslashes included.
  */
-export function plain(text: string, max: number): string {
+export function plain(text: string, max: number, { lines = false } = {}): string {
   // A webhook can send megabytes, so most of it is dropped before looking closer.
-  const lines = clip(text, 2 * MAX_DETAIL).replace(INVISIBLE, '').split(LINE_BREAK);
-  const start = clip(lines.map((line) => line.trim()).filter(Boolean).join(' '), max);
+  const written = clip(text, 2 * MAX_DETAIL).replace(INVISIBLE, '').split(LINE_BREAK);
+  const start = clip(written.map((line) => line.trim()).filter(Boolean).join(lines ? '\n' : ' '), max);
   const safe = start.replace(SYNTAX, '\\$&');
   if (safe.length <= max) return safe;
   // Whole characters only, each with its backslash.

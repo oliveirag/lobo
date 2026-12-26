@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { MAX_PART, plain } from './text.js';
 import type { NormalizedEvent } from './types.js';
 
 const person = z.object({ accountId: z.string(), displayName: z.string() });
@@ -36,6 +37,8 @@ const issueEvent = z.object({
   changelog: z.object({ items: z.custom<unknown[]>(Array.isArray) }).nullish(),
 });
 
+const part = (text: string): string => plain(text, MAX_PART);
+
 function browseUrl(self: string, issueKey: string): string | null {
   try {
     return `${new URL(self).origin}/browse/${issueKey}`;
@@ -61,7 +64,7 @@ export function normalizeJira(payload: unknown): NormalizedEvent[] {
 
   if (webhookEvent === 'jira:issue_created') {
     const type = issue.fields.issuetype?.name ?? 'Issue';
-    return [{ ...common, kind: 'issue.created', detail: `${type} created${user ? ` by ${user.displayName}` : ''}` }];
+    return [{ ...common, kind: 'issue.created', detail: `${part(type)} created${user ? ` by ${part(user.displayName)}` : ''}` }];
   }
   if (webhookEvent !== 'jira:issue_updated') return [];
 
@@ -72,10 +75,10 @@ export function normalizeJira(payload: unknown): NormalizedEvent[] {
       events.push({
         ...common,
         kind: done ? 'issue.done' : 'issue.transitioned',
-        detail: `${item.fromString ?? '?'} → ${item.toString ?? '?'}`,
+        detail: `${part(item.fromString ?? '?')} → ${part(item.toString ?? '?')}`,
       });
     } else {
-      events.push({ ...common, kind: 'issue.assigned', detail: item.toString ? `Assigned to ${item.toString}` : 'Unassigned' });
+      events.push({ ...common, kind: 'issue.assigned', detail: item.toString ? `Assigned to ${part(item.toString)}` : 'Unassigned' });
     }
   }
   return events;
