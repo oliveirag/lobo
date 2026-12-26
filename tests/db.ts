@@ -3,6 +3,13 @@ import { clearGuildConfigCache } from '../src/core/guildConfig.js';
 import { clearAutomodCache } from '../src/modules/automod/lib/settings.js';
 import { clearLogCache } from '../src/modules/logs/lib/routes.js';
 
+/** What lobo keeps in memory is gone after a restart. */
+export function forgetMemory(): void {
+  clearLogCache();
+  clearAutomodCache();
+  clearGuildConfigCache();
+}
+
 export async function resetDb(): Promise<void> {
   await prisma.job.deleteMany();
   await prisma.reminder.deleteMany();
@@ -24,8 +31,6 @@ export async function resetDb(): Promise<void> {
   await prisma.suggestionVote.deleteMany();
   await prisma.suggestion.deleteMany();
   await prisma.suggestionSettings.deleteMany();
-  clearLogCache();
-  clearAutomodCache();
   await prisma.sdRsvp.deleteMany();
   await prisma.sdMeeting.deleteMany();
   await prisma.sdStandupEntry.deleteMany();
@@ -41,5 +46,6 @@ export async function resetDb(): Promise<void> {
   await prisma.devSettings.deleteMany();
   await prisma.guildConfig.deleteMany();
   await prisma.moduleChoice.deleteMany();
-  clearGuildConfigCache();
+  await prisma.server.deleteMany();
+  forgetMemory();
 }
