@@ -15,16 +15,16 @@ export function progressBar(done: number, total: number, width = 14): string {
 }
 
 /** Up to `max` characters as people see them. Making them plain can take twice the room. */
-const cut = (text: string, max: number, opts?: { lines: boolean }): string => plain(clip(text, max), 2 * max, opts);
+const plainStart = (text: string, max: number, opts?: { lines: boolean }): string => plain(clip(text, max), 2 * max, opts);
 
 function person(id: string, name: string | null | undefined, assignees: ReadonlyMap<string, string>): string {
   const userId = assignees.get(id);
-  return userId ? `<@${userId}>` : (cut(name ?? '', 50) || 'someone');
+  return userId ? `<@${userId}>` : (plainStart(name ?? '', 50) || 'someone');
 }
 
 function issueLine(issue: SprintIssue, baseUrl: string, assignees: ReadonlyMap<string, string>): string {
   const who = issue.assigneeId ? person(issue.assigneeId, issue.assigneeName, assignees) : 'unassigned';
-  return `[${issue.key}](${baseUrl}/browse/${issue.key}) ${cut(issue.summary, 60)} · ${who}`;
+  return `[${issue.key}](${baseUrl}/browse/${issue.key}) ${plainStart(issue.summary, 60)} · ${who}`;
 }
 
 /** Whole lines only, because a cut could leave half a link. `hidden` is how many were left out already. */
@@ -64,7 +64,7 @@ export function renderSprint(
 ): EmbedBuilder {
   const lines = [sprintSummaryLine(sprint)];
   if (sprint.endDate) lines.push(`**Ends** ${stamp(sprint.endDate, 'D')} (${stamp(sprint.endDate, 'R')})`);
-  const goal = cut(sprint.goal ?? '', 300, { lines: true });
+  const goal = plainStart(sprint.goal ?? '', 300, { lines: true });
   if (goal) lines.push(`**Goal** ${goal}`);
 
   const by = (c: StatusCategory) => sprint.issues.filter((i) => i.category === c);

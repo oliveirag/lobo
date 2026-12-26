@@ -3,7 +3,7 @@ export const MAX_TITLE = 256;
 export const MAX_DETAIL = 4_096;
 
 /** The most room a name, status or branch gets inside a post's details. */
-export const MAX_PART = 200;
+const MAX_PART = 200;
 
 /** Never leaves half an emoji at the cut, because the database refuses it. */
 export function clip(text: string, max: number): string {
@@ -19,7 +19,7 @@ const SYNTAX = /[\\`*_~|[\]<@]|:(?=:*(?:\/\/|[^\s:]+:))|(?<=^\s*)(?:>|#(?=#{0,2}
 /** Characters nobody sees. Some reorder the text around them, lobo's own included. */
 const INVISIBLE = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
 
-const LINE_BREAK = /[\r\n\u2028\u2029]/;
+const LINE_BREAK = /\r\n|[\r\n\u2028\u2029]/;
 
 /**
  * Text someone else wrote, made to show in Discord exactly as they wrote it, in at most `max` characters.
@@ -29,8 +29,8 @@ const LINE_BREAK = /[\r\n\u2028\u2029]/;
  */
 export function plain(text: string, max: number, { lines = false } = {}): string {
   // A webhook can send megabytes, so most of it is dropped before looking closer.
-  const written = clip(text, 2 * MAX_DETAIL).replace(INVISIBLE, '').split(LINE_BREAK);
-  const start = clip(written.map((line) => line.trim()).filter(Boolean).join(lines ? '\n' : ' '), max);
+  const written = clip(text, 2 * MAX_DETAIL).replace(INVISIBLE, '').split(LINE_BREAK).map((line) => line.trim());
+  const start = clip(lines ? written.join('\n').trim() : written.filter(Boolean).join(' '), max);
   const safe = start.replace(SYNTAX, '\\$&');
   if (safe.length <= max) return safe;
   // Whole characters only, each with its backslash.
@@ -41,3 +41,6 @@ export function plain(text: string, max: number, { lines = false } = {}): string
   }
   return `${cut}…`;
 }
+
+/** A name, status, branch or tag inside a post's details. */
+export const plainPart = (text: string): string => plain(text, MAX_PART);

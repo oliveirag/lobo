@@ -240,9 +240,9 @@ describe('text from Jira in /sprint', () => {
       { key: 'APP-2', summary: '# Big\n@everyone', category: 'done', assignee: '<@123>' },
       { key: 'APP-3', summary: '||x||', category: 'indeterminate' },
     ];
-    expect(await sprint(LINK, issues, `# Ship\n- ${LINK}\n@here`)).toEqual({
+    expect(await sprint(LINK, issues, `# Ship\r\n\r\n- ${LINK}\n@here`)).toEqual({
       title: `${SHOWN} · APP`,
-      goal: `\\# Ship\n\\- ${SHOWN}\n\\@here`,
+      goal: `\\# Ship\n\n\\- ${SHOWN}\n\\@here`,
       fields: {
         'To do (1)': `[APP-1](https://acme.atlassian.net/browse/APP-1) ${SHOWN} · \\<\\@123>`,
         'In progress (1)': '[APP-3](https://acme.atlassian.net/browse/APP-3) \\|\\|x\\|\\| · unassigned',

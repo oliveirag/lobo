@@ -1,5 +1,5 @@
 import { z } from 'zod';
-import { MAX_PART, plain } from './text.js';
+import { plain, plainPart } from './text.js';
 import type { DevEventKind, NormalizedEvent } from './types.js';
 
 const user = z.object({ login: z.string() });
@@ -95,7 +95,6 @@ const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
 /** An address that can't end the link it's put in. */
 const LINKABLE = /^https?:\/\/[\w.:/-]{1,300}$/;
 
-const name = (text: string): string => plain(text, MAX_PART);
 const firstLine = (text: string | null | undefined, max: number): string => plain(text?.split('\n')[0] ?? '', max);
 
 /** A commit's short number, linked when it has a good address, then its message. Leaves out what's missing. */
@@ -110,7 +109,7 @@ function pushDetail(commits: PushCommit[], pusher: string): string {
   const lines = commits.slice(0, PUSH_COMMITS_SHOWN).map((c) => commitText(c.id, c.url, c.message));
   const hidden = commits.length - PUSH_COMMITS_SHOWN;
   if (hidden > 0) lines.push(`…and ${hidden} more`);
-  lines.push(`**By** ${name(pusher)} · pull to update`);
+  lines.push(`**By** ${plainPart(pusher)} · pull to update`);
   return lines.join('\n');
 }
 
@@ -125,10 +124,10 @@ function failureDetail(
   actor: string | null,
 ): string | null {
   const lines: string[] = [];
-  if (branch) lines.push(`**Branch** ${name(branch)}`);
+  if (branch) lines.push(`**Branch** ${plainPart(branch)}`);
   const commit = sha ? commitText(sha, repoUrl && `${repoUrl}/commit/${sha}`, message) : '';
   if (commit) lines.push(`**Commit** ${commit}`);
-  if (actor) lines.push(`**By** ${name(actor)}`);
+  if (actor) lines.push(`**By** ${plainPart(actor)}`);
   return lines.length > 0 ? lines.join('\n') : null;
 }
 
@@ -152,26 +151,26 @@ function event(
   };
 }
 
-export function normalizeGithub(eventName: string, payload: unknown): NormalizedEvent[] {
-  switch (eventName) {
+export function normalizeGithub(name: string, payload: unknown): NormalizedEvent[] {
+  switch (name) {
     case 'pull_request': {
       const parsed = pullRequestEvent.safeParse(payload);
       if (!parsed.success) return [];
       const { action, repository: repo, pull_request: pr } = parsed.data;
       const base = { title: `#${pr.number} ${pr.title}`, url: pr.html_url };
       if ((action === 'opened' && !pr.draft) || action === 'ready_for_review') {
-        return [event('pr.opened', repo.full_name, pr.user.login, { ...base, detail: `${name(pr.user.login)} wants to merge into ${name(pr.base.ref)}` })];
+        return [event('pr.opened', repo.full_name, pr.user.login, { ...base, detail: `${plainPart(pr.user.login)} wants to merge into ${plainPart(pr.base.ref)}` })];
       }
       if (action === 'closed' && pr.merged) {
-        const by = pr.merged_by ? ` by ${name(pr.merged_by.login)}` : '';
-        return [event('pr.merged', repo.full_name, pr.user.login, { ...base, detail: `Merged into ${name(pr.base.ref)}${by}` })];
+        const by = pr.merged_by ? ` by ${plainPart(pr.merged_by.login)}` : '';
+        return [event('pr.merged', repo.full_name, pr.user.login, { ...base, detail: `Merged into ${plainPart(pr.base.ref)}${by}` })];
       }
       if (action === 'review_requested') {
         const { requested_reviewer: person, requested_team: team } = parsed.data;
         if (!person && !team) return [];
-        const reviewer = person ? name(person.login) : `team ${name(team!.name)}`;
+        const reviewer = person ? plainPart(person.login) : `team ${plainPart(team!.name)}`;
         const asker = parsed.data.sender?.login ?? pr.user.login;
-        return [event('pr.review_requested', repo.full_name, asker, { ...base, detail: `${name(asker)} asked ${reviewer} for a review` })];
+        return [event('pr.review_requested', repo.full_name, asker, { ...base, detail: `${plainPart(asker)} asked ${reviewer} for a review` })];
       }
       return [];
     }
@@ -184,10 +183,10 @@ export function normalizeGithub(eventName: string, payload: unknown): Normalized
       const withQuote = (line: string) => (quote ? `${line}\n> ${quote}` : line);
       const base = { title: `#${pr.number} ${pr.title}`, url: review.html_url };
       if (review.state === 'approved') {
-        return [event('pr.approved', repo.full_name, reviewer, { ...base, detail: withQuote(`Approved by ${name(reviewer)}`) })];
+        return [event('pr.approved', repo.full_name, reviewer, { ...base, detail: withQuote(`Approved by ${plainPart(reviewer)}`) })];
       }
       if (review.state === 'changes_requested') {
-        return [event('pr.changes_requested', repo.full_name, reviewer, { ...base, detail: withQuote(`${name(reviewer)} requested changes`) })];
+        return [event('pr.changes_requested', repo.full_name, reviewer, { ...base, detail: withQuote(`${plainPart(reviewer)} requested changes`) })];
       }
       return [];
     }
@@ -198,14 +197,14 @@ export function normalizeGithub(eventName: string, payload: unknown): Normalized
       if (action !== 'completed') return [];
       const failed = FAILED.has(run.conclusion ?? '');
       if (!failed && run.conclusion !== 'success') return [];
-      const workflow = run.name ?? 'Workflow';
+      const name = run.name ?? 'Workflow';
       const actor = run.actor?.login ?? null;
       return [
         event(failed ? 'workflow.failed' : 'workflow.succeeded', repo.full_name, actor, {
-          title: `${workflow} #${run.run_number} ${failed ? 'failed' : 'passed'}`,
+          title: `${name} #${run.run_number} ${failed ? 'failed' : 'passed'}`,
           url: run.html_url,
           detail: failureDetail(repo.html_url, run.head_branch, run.head_sha, run.head_commit?.message, actor),
-          stream: `${workflow}@${run.head_branch ?? ''}`,
+          stream: `${name}@${run.head_branch ?? ''}`,
         }),
       ];
     }
@@ -217,7 +216,7 @@ export function normalizeGithub(eventName: string, payload: unknown): Normalized
         event('release.published', repo.full_name, release.author?.login ?? null, {
           title: release.name?.trim() || release.tag_name,
           url: release.html_url,
-          detail: `${release.prerelease ? 'Pre-release' : 'Tagged'} ${name(release.tag_name)}`,
+          detail: `${release.prerelease ? 'Pre-release' : 'Tagged'} ${plainPart(release.tag_name)}`,
         }),
       ];
     }
