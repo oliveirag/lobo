@@ -1,5 +1,15 @@
-import { RESTJSONErrorCodes, type Client, type Message, type MessageCreateOptions, type MessageEditOptions } from 'discord.js';
+import {
+  RESTJSONErrorCodes,
+  type Client,
+  type Message,
+  type MessageCreateOptions,
+  type MessageEditOptions,
+  type PermissionsString,
+} from 'discord.js';
 import { log } from './log.js';
+
+/** What lobo needs in a channel to post there. */
+export const POST_PERMISSIONS: PermissionsString[] = ['ViewChannel', 'SendMessages', 'EmbedLinks'];
 
 // Errors that retrying won't fix: the channel or message is gone, or the bot lost access.
 const PERMANENT = new Set<unknown>([

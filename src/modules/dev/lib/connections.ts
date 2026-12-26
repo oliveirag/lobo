@@ -24,9 +24,12 @@ export const reconnectCommand = (source: FeedSource): string => `\`/config dev r
 const unavailable = (source: FeedSource): string =>
   `Connecting ${SOURCE_LABEL[source]} isn't available right now. Whoever runs me needs to finish setting it up.`;
 
+/** Whether whoever hosts lobo set up what connecting needs. */
+export const canConnect = (env: Env): boolean => Boolean(env.encryptionKey && env.publicUrl);
+
 /** What a manager can do about a source that isn't connected. */
 export const howToConnect = (env: Env, source: FeedSource): string =>
-  env.encryptionKey && env.publicUrl ? `Get its webhook with ${reconnectCommand(source)}.` : unavailable(source);
+  canConnect(env) ? `Get its webhook with ${reconnectCommand(source)}.` : unavailable(source);
 
 function requireSetup(env: Env, source: FeedSource): { key: Buffer; publicUrl: string } {
   if (!env.encryptionKey || !env.publicUrl) throw new UserError(unavailable(source));

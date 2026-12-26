@@ -78,7 +78,7 @@ describe('runConfigSection', () => {
     const run = vi.fn(async () => {});
     const ctx = ctxFor(buildRegistry([withSection('dev', run)]));
     await setModuleEnabled('g1', 'dev', false);
-    await expect(runConfigSection(ctx, 'g1', 'dev', isModuleEnabled)).rejects.toThrow(/dev module is off in this server/);
+    await expect(runConfigSection(ctx, 'g1', 'dev', isModuleEnabled)).rejects.toThrow(/dev\*\* is off in this server/);
     expect(run).not.toHaveBeenCalled();
   });
 

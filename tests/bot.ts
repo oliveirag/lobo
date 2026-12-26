@@ -3,7 +3,7 @@ import { fileURLToPath } from 'node:url';
 import { ApplicationCommandOptionType, Events, PermissionFlagsBits, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
 import { vi } from 'vitest';
 import { Cooldowns } from '../src/core/cooldowns.js';
-import { handleCommand } from '../src/core/dispatch.js';
+import { handleClick, handleCommand } from '../src/core/dispatch.js';
 import { bindEvents } from '../src/core/events.js';
 import { isModuleEnabled } from '../src/core/guildConfig.js';
 import { buildServer } from '../src/core/http.js';
@@ -15,7 +15,7 @@ import { useEnv, type Env } from '../src/env.js';
 import type { Webhook } from '../src/modules/dev/lib/connections.js';
 import { signBody } from '../src/modules/dev/lib/signature.js';
 import { FakeAtlassian, type FakeAccount } from './atlassian.js';
-import { resetDb } from './db.js';
+import { forgetMemory, resetDb } from './db.js';
 import {
   FakeChannel,
   FakeClient,
@@ -26,6 +26,7 @@ import {
   FakeServer,
   FakeUser,
   type FakeButton,
+  type FakeChannelMenu,
   type FakeMenu,
 } from './discord.js';
 import { testEnv } from './helpers.js';
@@ -76,7 +77,6 @@ export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
 }
 
 export class TestBot {
-  readonly client = new FakeClient();
   /** Everything lobo sent to Gemini, oldest first. It always answers "woof". */
   readonly toGemini: string[] = [];
   /** Errors lobo logged. Empty it in a test that expects some. */
@@ -95,6 +95,7 @@ export class TestBot {
     private readonly registry: Registry,
     private readonly env: Env,
     readonly atlassian: FakeAtlassian,
+    readonly client = new FakeClient(),
   ) {
     useEnv(env);
     this.logSpies = [
@@ -116,6 +117,7 @@ export class TestBot {
     this.client.on(Events.InteractionCreate, (raw) => {
       const interaction = raw as Interaction;
       if (interaction.isChatInputCommand()) return handleCommand(interaction, deps);
+      if (interaction.isMessageComponent()) return handleClick(interaction, deps);
     });
     this.http = buildServer({ routes: registry.modules.flatMap((m) => m.routes), deps: { env, log } });
   }
@@ -155,6 +157,31 @@ export class TestBot {
     return new FakeUser(this.client, name);
   }
 
+  /** Discord tells lobo which servers he is in. Those in an outage come later, with `recovers()`. */
+  connected(): Promise<void> {
+    return this.client.emit(Events.ClientReady, this.client);
+  }
+
+  /** Stops lobo and starts him again, with the same servers, messages and database. Connects right away. */
+  async restart(whileOffline: () => void = () => {}): Promise<TestBot> {
+    await this.stop();
+    this.client.removeAllListeners();
+    forgetMemory();
+    whileOffline();
+    const next = new TestBot(this.registry, this.env, this.atlassian, this.client);
+    await next.connected();
+    return next;
+  }
+
+  outage(server: FakeServer): Promise<void> {
+    server.available = false;
+    return this.client.emit(Events.GuildUnavailable, server);
+  }
+  recovers(server: FakeServer): Promise<void> {
+    server.available = true;
+    return this.client.emit(Events.GuildAvailable, server);
+  }
+
   /** Runs a slash command, like `command(mia, 'config dev add', { source: 'github', ... })`. */
   async command(member: FakeMember, path: string, options: Options = {}, channel = member.guild.channel('general')) {
     const [name = '', ...subs] = path.split(' ');
@@ -180,7 +207,18 @@ export class TestBot {
   async choose(member: FakeMember, menu: FakeMenu, ...values: string[]) {
     const interaction = Object.assign(new BotInteraction('select', member, menu.message.channel, menu.message), {
       customId: menu.customId,
+      component: { options: menu.options },
       values,
+    });
+    await this.client.emit(Events.InteractionCreate, interaction);
+    return interaction;
+  }
+
+  /** Picks a channel in the menu that lists them all. */
+  async pick(member: FakeMember, menu: FakeChannelMenu, channel: FakeChannel) {
+    const interaction = Object.assign(new BotInteraction('channelSelect', member, menu.message.channel, menu.message), {
+      customId: menu.customId,
+      values: [channel.id],
     });
     await this.client.emit(Events.InteractionCreate, interaction);
     return interaction;
@@ -227,9 +265,14 @@ export class TestBot {
     return this.client.emit(Events.GuildMemberRemove, member);
   }
 
+  /** Someone adds lobo to a server, or adds him back. Discord hasn't told him yet. */
+  joins(server: FakeServer): void {
+    server.joinedTimestamp = Date.now();
+    this.client.guilds.cache.set(server.id, server);
+  }
   /** lobo joins a server, or comes back to one it was removed from. */
   async addedTo(server: FakeServer): Promise<void> {
-    this.client.guilds.cache.set(server.id, server);
+    this.joins(server);
     await this.client.emit(Events.GuildCreate, server);
   }
   async removedFrom(server: FakeServer): Promise<void> {

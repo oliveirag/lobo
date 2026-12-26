@@ -1,6 +1,7 @@
 import type { DevFeed } from '@prisma/client';
-import { PermissionFlagsBits, type PermissionsBitField } from 'discord.js';
+import type { PermissionsBitField } from 'discord.js';
 import { UserError } from '../../../core/errors.js';
+import { POST_PERMISSIONS } from '../../../core/post.js';
 import { prisma } from '../../../db.js';
 import type { FeedSource } from './types.js';
 
@@ -86,8 +87,5 @@ export function describeFeeds(feeds: DevFeed[]): string {
 }
 
 export function canPost(perms: Readonly<PermissionsBitField> | null): boolean {
-  return (
-    perms?.has([PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.EmbedLinks]) ??
-    false
-  );
+  return perms?.has(POST_PERMISSIONS) ?? false;
 }

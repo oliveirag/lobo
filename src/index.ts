@@ -2,7 +2,7 @@ import 'dotenv/config';
 import { fileURLToPath } from 'node:url';
 import { Client, Events, GatewayIntentBits, Partials } from 'discord.js';
 import { Cooldowns } from './core/cooldowns.js';
-import { handleCommand } from './core/dispatch.js';
+import { handleClick, handleCommand } from './core/dispatch.js';
 import { bindEvents } from './core/events.js';
 import { isModuleEnabled } from './core/guildConfig.js';
 import { buildServer } from './core/http.js';
@@ -40,10 +40,10 @@ const client = new Client({
 
 const cooldowns = new Cooldowns();
 bindEvents(client, registry, { isModuleEnabled, log });
+const deps = { registry, env, cooldowns, isModuleEnabled, log };
 client.on(Events.InteractionCreate, (interaction) => {
-  if (interaction.isChatInputCommand()) {
-    void handleCommand(interaction, { registry, env, cooldowns, isModuleEnabled, log });
-  }
+  if (interaction.isChatInputCommand()) void handleCommand(interaction, deps);
+  else if (interaction.isMessageComponent()) void handleClick(interaction, deps);
 });
 
 const scheduler = new Scheduler({ handlers: registry.modules.flatMap((m) => m.jobs), log, client });

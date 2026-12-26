@@ -38,7 +38,8 @@ describe('modules that start off', () => {
     expect(off.ephemeral).toBe(true);
     expect(off.text).toContain('off in this server');
     expect(off.text).toContain('Manage Server');
-    expect(off.text).toContain('/config modules enable module:team');
+    expect(off.text).toContain('Team tools');
+    expect(off.text).toContain('/setup');
 
     await bot.command(manager(a), 'config modules enable', { module: 'team' });
     expect((await bot.command(a.member('al'), 'team list')).text).toContain('Nobody yet.');
@@ -47,14 +48,14 @@ describe('modules that start off', () => {
 
   it.each(['team', 'deadline', 'meeting', 'standup', 'sprint', 'progress'])('keeps /%s, which says Team tools are off', async (name) => {
     const path = { team: 'team list', deadline: 'deadline list', meeting: 'meeting list', standup: 'standup off' }[name] ?? name;
-    expect((await bot.command(manager(a), path)).text).toContain('/config modules enable module:team');
+    expect((await bot.command(manager(a), path)).text).toMatch(/Team tools.* off in this server.*\/setup/);
   });
 
   it('says the same for settings of a module that is off', async () => {
     const team = await bot.command(manager(a), 'config team show');
-    expect(team.text).toContain('/config modules enable module:team');
+    expect(team.text).toMatch(/Team tools.* off in this server.*\/setup/);
     const feeds = await bot.command(manager(a), 'config dev list');
-    expect(feeds.text).toContain('/config modules enable module:dev');
+    expect(feeds.text).toMatch(/GitHub and Jira posts.* off in this server.*\/setup/);
   });
 
   it('never mentions Senior Design', async () => {

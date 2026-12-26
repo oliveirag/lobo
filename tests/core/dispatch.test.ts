@@ -42,7 +42,7 @@ describe('handleCommand', () => {
     const i = fakeInteraction();
     await handleCommand(asInteraction(i), deps);
     expect(cmd.run).not.toHaveBeenCalled();
-    expect(lastEmbed(i.reply).description).toMatch(/fun module is off in this server/);
+    expect(lastEmbed(i.reply).description).toMatch(/fun\*\* is off in this server.*\/setup/);
   });
 
   it('ignores toggles for alwaysOn modules', async () => {

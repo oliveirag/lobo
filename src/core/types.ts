@@ -1,8 +1,11 @@
 import type {
+  ChannelType,
   ChatInputCommandInteraction,
   Client,
   ClientEvents,
+  MessageComponentInteraction,
   PermissionResolvable,
+  PermissionsString,
   RESTPostAPIChatInputApplicationCommandsJSONBody,
   SlashCommandSubcommandGroupBuilder,
 } from 'discord.js';
@@ -28,12 +31,20 @@ export interface CommandContext {
   env: Env;
 }
 
+export interface ClickContext {
+  interaction: MessageComponentInteraction;
+  registry: Registry;
+  env: Env;
+}
+
 export interface Command extends AccessRules {
   data: CommandData;
   /** Builds slash data from every loaded module. Resolved once by buildRegistry, replacing `data`. */
   dataFor?(modules: LoadedModule[]): CommandData;
   cooldownSeconds?: number;
   run(ctx: CommandContext): Promise<void>;
+  /** Handles the buttons and menus whose id starts with "<command name>:", for whoever may use the command right then. */
+  click?(ctx: ClickContext): Promise<void>;
 }
 
 export interface EventHandler<K extends keyof ClientEvents = keyof ClientEvents> {
@@ -55,6 +66,8 @@ export interface JobHandler {
 
 export interface ModuleMeta {
   name: string;
+  /** What managers know it as, like "Team tools". Left out where they never see it. */
+  title?: string;
   description: string;
   alwaysOn?: boolean;
   /** Off until a server turns it on. */
@@ -67,6 +80,29 @@ export interface ConfigSection {
   run(ctx: CommandContext): Promise<void>;
   /** One short line for /config view, like "2 feeds". */
   view?(guildId: string): Promise<string>;
+}
+
+/** Where a module posts by default, picked in /setup. */
+export interface SetupChannel {
+  /** What posts there, in the plural, like "Welcome messages". */
+  what: string;
+  types: ChannelType[];
+  /** Everything lobo has to be allowed to do there. */
+  permissions(guildId: string): Promise<PermissionsString[]>;
+  /** The channels it posts in now. Usually none or one. */
+  current(guildId: string): Promise<string[]>;
+  choose(client: Client, guildId: string, channelId: string): Promise<void>;
+}
+
+/** A module's part of /setup. Lives in `src/modules/<name>/setup.ts`. */
+export interface SetupSection {
+  /** What the module does, in one line. Its description if left out. */
+  about?: string;
+  /** What it still needs before it does anything, or what it has. For modules without a channel. */
+  status?(guildId: string): Promise<string>;
+  channel?: SetupChannel;
+  /** What else to tell a manager on the module's own screen. */
+  more?(ctx: { guildId: string; userId: string; env: Env }): Promise<string[]>;
 }
 
 export interface HttpDeps {
@@ -83,6 +119,7 @@ export interface LoadedModule {
   events: EventHandler[];
   jobs: JobHandler[];
   config: ConfigSection | null;
+  setup: SetupSection | null;
   routes: HttpRoutes[];
 }
 
