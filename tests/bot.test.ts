@@ -128,6 +128,7 @@ describe('two servers sharing one bot', () => {
     const dev = a.channel('dev');
     const hook = await bot.followRepo(manager(a), 'o/r', dev);
     await bot.removedFrom(a);
+    a.systemChannel = a.channel('lobby');
     await bot.addedTo(a);
     await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
