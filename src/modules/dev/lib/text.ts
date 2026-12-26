@@ -6,3 +6,34 @@ export const MAX_DETAIL = 4_096;
 export function clip(text: string, max: number): string {
   return text.length <= max ? text : `${text.slice(0, max - 1).replace(/[\uD800-\uDBFF]$/, '')}…`;
 }
+
+/**
+ * What Discord would turn into something else: Markdown, mentions, bare links and emoji codes anywhere,
+ * and headings, lists and quotes at the start of a line.
+ */
+const SYNTAX = /[\\`*_~|[\]<@]|:(?=\/\/|[^\s:]+:)|(?<=^\s*)(?:>|#(?=#{0,2}(?:\s|$))|-(?=#?(?:\s|$)))|(?<=^\s*\d+)\.(?=\s|$)/gm;
+
+/** Characters nobody sees. Some reorder the text around them, lobo's own included. */
+const INVISIBLE = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;
+
+const LINE_BREAK = /[\r\n\u2028\u2029]/;
+
+/**
+ * Text someone else wrote, made to show in Discord exactly as they wrote it, on one line and in at most `max` characters.
+ * discord.js's own `escapeMarkdown` leaves links, mentions and more working.
+ * Not for an embed's author or footer: Discord shows those as they are, backslashes included.
+ */
+export function plain(text: string, max: number): string {
+  // A webhook can send megabytes, so most of it is dropped before looking closer.
+  const lines = clip(text, 2 * MAX_DETAIL).replace(INVISIBLE, '').split(LINE_BREAK);
+  const start = clip(lines.map((line) => line.trim()).filter(Boolean).join(' '), max);
+  const safe = start.replace(SYNTAX, '\\$&');
+  if (safe.length <= max) return safe;
+  // Whole characters only, each with its backslash.
+  let cut = '';
+  for (const [character] of safe.matchAll(/\\?./gsu)) {
+    if (cut.length + character.length >= max) break;
+    cut += character;
+  }
+  return `${cut}…`;
+}
