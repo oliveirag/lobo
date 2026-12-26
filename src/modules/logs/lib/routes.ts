@@ -16,7 +16,7 @@ export const LOG_LABELS: Record<LogKind, string> = {
   modlog: 'Moderation cases',
 };
 
-// Message events fire constantly, so routes are cached. Single process, and every write goes through setRoute.
+// Message events fire constantly, so routes are cached. Single process, and every write goes through setRoute or setRoutes.
 const cache = new Map<string, Map<LogKind, string>>();
 
 export async function getRoutes(guildId: string): Promise<ReadonlyMap<LogKind, string>> {
@@ -28,16 +28,25 @@ export async function getRoutes(guildId: string): Promise<ReadonlyMap<LogKind, s
   return routes;
 }
 
+const saveRoute = (guildId: string, kind: LogKind, channelId: string) =>
+  prisma.logRoute.upsert({
+    where: { guildId_kind: { guildId, kind } },
+    create: { guildId, kind, channelId },
+    update: { channelId },
+  });
+
 export async function setRoute(guildId: string, kind: LogKind, channelId: string | null): Promise<void> {
   if (channelId) {
-    await prisma.logRoute.upsert({
-      where: { guildId_kind: { guildId, kind } },
-      create: { guildId, kind, channelId },
-      update: { channelId },
-    });
+    await saveRoute(guildId, kind, channelId);
   } else {
     await prisma.logRoute.deleteMany({ where: { guildId, kind } });
   }
+  cache.delete(guildId);
+}
+
+/** Sends several kinds to one channel, all of them or none. */
+export async function setRoutes(guildId: string, kinds: readonly LogKind[], channelId: string): Promise<void> {
+  await prisma.$transaction(kinds.map((kind) => saveRoute(guildId, kind, channelId)));
   cache.delete(guildId);
 }
 

@@ -9,6 +9,37 @@
 
 My personal everything bot for Discord.
 
+## Add lobo to a server
+
+For now only I can add my lobo. If you host your own copy, open your app in the Discord Developer Portal, go to OAuth2 → URL Generator, pick
+the scopes `bot` and `applications.commands` and the permissions below, then open the link. You need Manage Server in the server you add
+him to.
+
+- To talk: View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Embed Links, Read Message History, Add
+  Reactions, Send Polls.
+- To moderate: Manage Messages, Manage Channels, Manage Roles, Kick Members, Ban Members, Timeout Members, View Audit Log.
+- For roles: Manage Roles. For meetings: Create Events.
+- Only if failed workflows should ping a role that people can't mention: Mention Everyone.
+
+He also joins with fewer, but whatever needs a missing one won't work. Drag lobo's role above the roles he should give out or moderate.
+
+When he joins, he says hello once, in the server's system channel or the first text channel he can talk in. If he can't talk anywhere,
+he stays quiet and everything below still works. If you host your own copy, start it before you add him to a server, or he skips that
+first hello.
+
+### Set up lobo
+
+Run `/setup`. It needs Manage Server, and only you see it. Run it again whenever you want to change something.
+
+1. In the menu, tick what should be on. Chat, fun, utilities and moderation work from the start. Team tools and GitHub and Jira posts start off.
+2. Logs, suggestions, welcome messages and the deadlines in Team tools need a channel. Press their button and pick one. If lobo can't
+   post there, or can't anymore, `/setup` says which permissions he is missing.
+3. Automod does nothing until you turn on a rule with `/config automod rule`, and new members get no role until you add one with
+   `/config roles autorole-add`.
+
+To stop something, untick it. lobo remembers its settings for when you turn it back on. Weekly meetings keep coming back, so cancel
+those first with `/meeting cancel`. Everything else is in `/config`, and `/config view` shows how what's on is set up.
+
 ## Develop
 
 ```bash
@@ -39,7 +70,7 @@ export default command({
 });
 ```
 
-To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({ name, description })`. Add `startsOff: true` to keep it off until a server turns it on. Put event handlers in `events/` and scheduled job handlers in `jobs/`.
+To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({ name, title, description })`. The title is its name in `/setup`. Add `startsOff: true` to keep it off until a server turns it on. Put event handlers in `events/`, scheduled job handlers in `jobs/`, its `/config` section in `config.ts`, and its part of `/setup` in `setup.ts`.
 
 ## Deploy (Railway)
 
@@ -53,7 +84,7 @@ To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({
 
 The `dev` module posts PRs opened/merged, review requests, approvals and change requests, failed workflow runs (and "back to green" when the next run passes), releases, pushes to the default branch (so people know to pull), and Jira issue changes.
 
-Feeds start off in a new server: `/config modules enable module:dev`.
+Feeds start off in a new server. Turn on **GitHub and Jira posts** in `/setup`.
 
 Each server has its own webhook address and secret for GitHub, and another for Jira, so it only ever sees what was sent to it.
 
@@ -94,7 +125,7 @@ Pushes to other branches are stored but not posted. Team tools stats use them.
 ## Team tools
 
 The `team` module is for a group working on a project: who's who, standups, meetings, deadlines, the Jira sprint, and
-progress stats. It starts off in a new server; turn it on with `/config modules enable module:team`. Stats come
+progress stats. It starts off in a new server; turn on **Team tools** in `/setup`. Stats come
 from the GitHub and Jira events above, so set those feeds up first.
 
 - `/team link github:<login> jira:<email or Jira profile link>`: everyone runs this once so their work counts.
@@ -102,7 +133,7 @@ from the GitHub and Jira events above, so set those feeds up first.
 - `/deadline add title date [time]`, `/deadline list`, `/deadline done id`. Reminders go out 7, 2, and 1 day
   before, and a board in the deadlines channel keeps itself current.
 - `/meeting create title date time [length] [weekly] [location] [channel]`: posts RSVP buttons, creates a
-  Discord event (needs Manage Events), and pings everyone going or maybe 1 hour and 10 minutes before.
+  Discord event (needs Create Events), and pings everyone going or maybe 1 hour and 10 minutes before.
   Weekly meetings post next week's copy when they start. `/meeting list`, `/meeting cancel id`.
 - `/sprint [project]`: the active sprint's to do, in progress, and done, with who owns what. Only for Jira projects the
   server follows. Needs Jira connected, see below.
@@ -143,7 +174,8 @@ If you host lobo yourself, this also needs `ENCRYPTION_KEY` and `PUBLIC_URL` fro
   `read:sprint:jira-software`, `read:issue-details:jira` and `read:jql:jira`.
 - `ATLASSIAN_CLIENT_ID` and `ATLASSIAN_CLIENT_SECRET`: from the app's settings.
 
-Until you turn on sharing for the app, only your own Atlassian account can sign in.
+Until you turn on sharing for the app, only your own Atlassian account can sign in. That's why `/setup` only points people in `OWNER_IDS`
+to the sign-in.
 
 ## AI
 

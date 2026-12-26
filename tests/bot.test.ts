@@ -128,6 +128,7 @@ describe('two servers sharing one bot', () => {
     const dev = a.channel('dev');
     const hook = await bot.followRepo(manager(a), 'o/r', dev);
     await bot.removedFrom(a);
+    a.systemChannel = a.channel('lobby');
     await bot.addedTo(a);
     await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
@@ -200,7 +201,7 @@ describe('the test bot itself', () => {
     await bot.turnOn(a, 'dev');
     const mia = a.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
     const hook = await bot.followRepo(mia, 'o/r', a.channel('dev'));
-    a.channels.cache.delete(a.channel('dev').id);
+    a.channel('dev').delete();
     await bot.github(hook, 'pull_request', mergedPr);
     await bot.runDueJobs();
     // lobo drops the feed only when Discord says the channel is gone.

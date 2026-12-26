@@ -13,7 +13,7 @@ export class UserError extends Error {
 
 export const moduleOff = (module: ModuleMeta): UserError =>
   new UserError(
-    `The ${module.name} module is off in this server. Someone with Manage Server can turn it on with \`/config modules enable module:${module.name}\`.`,
+    `**${module.title ?? module.name}** is off in this server. Someone with Manage Server can turn it on with \`/setup\`.`,
   );
 
 export const GENERIC_ERROR = "Something broke on my end. It's been logged.";

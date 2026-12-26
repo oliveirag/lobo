@@ -15,6 +15,13 @@ model GuildConfig {
   updatedAt       DateTime @updatedAt
 }
 
+// Every server lobo was in at some point. Discord announces a server again after an outage, so this tells a real join apart.
+model Server {
+  guildId  String   @id
+  // The last join lobo dealt with. A later one is a new join.
+  joinedAt DateTime
+}
+
 // Whether a module is on or off in a guild: its own choice, or kept on for its data when this table was added.
 // No row means the module's own default.
 model ModuleChoice {

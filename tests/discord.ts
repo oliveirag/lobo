@@ -2,8 +2,10 @@ import {
   ChannelType,
   Collection,
   ComponentType,
+  DiscordjsErrorCodes,
   Guild,
   MessageFlags,
+  PermissionFlagsBits,
   PermissionsBitField,
   RESTJSONErrorCodes,
   type APIEmbed,
@@ -44,9 +46,14 @@ export function textOf(payload: Payload): string {
 
 const MAX_CONTENT = 2_000;
 
-/** Discord refuses long messages. The embed builders already check their own limits. */
-function checkLength(payload: Payload): void {
-  if ((payload.content?.length ?? 0) > MAX_CONTENT) throw apiError(RESTJSONErrorCodes.InvalidFormBodyOrContentType);
+/** Discord refuses long messages and too many buttons or menus. The builders already check most of their own limits. */
+function checkLimits(payload: Payload): void {
+  const rows = (payload.components ?? []).map((row) => json<{ components: { type: ComponentType }[] }>(row).components);
+  const fits = (row: { type: ComponentType }[]) =>
+    row.length >= 1 && row.length <= (row.every((c) => c.type === ComponentType.Button) ? 5 : 1);
+  if ((payload.content?.length ?? 0) > MAX_CONTENT || rows.length > 5 || !rows.every(fits)) {
+    throw apiError(RESTJSONErrorCodes.InvalidFormBodyOrContentType);
+  }
 }
 
 export interface FakeButton {
@@ -62,7 +69,16 @@ export interface FakeLink {
 
 export interface FakeMenu {
   customId: string;
-  options: { label: string; value: string; description?: string }[];
+  options: { label: string; value: string; description?: string; default?: boolean }[];
+  message: FakeMessage;
+}
+
+/** A menu that lists the server's channels. Discord fills it in, so lobo never sends the list. */
+export interface FakeChannelMenu {
+  customId: string;
+  types: ChannelType[];
+  /** The channel shown as picked, if any. */
+  picked: string | null;
   message: FakeMessage;
 }
 
@@ -92,7 +108,7 @@ export class FakeUser {
   }
   /** A bot can only DM people it shares a server with. */
   async send(payload: Payload): Promise<void> {
-    checkLength(payload);
+    checkLimits(payload);
     if (!this.client.guilds.cache.some((s) => s.members.cache.has(this.id))) {
       throw apiError(RESTJSONErrorCodes.CannotSendMessagesToThisUserDueToHavingNoMutualGuilds);
     }
@@ -237,6 +253,8 @@ export class FakeMessage {
       url?: string;
       emoji?: { name?: string };
       options?: FakeMenu['options'];
+      channel_types?: ChannelType[];
+      default_values?: { id: string }[];
     };
     return (this.payload.components ?? []).flatMap((row) => json<{ components: Component[] }>(row).components);
   }
@@ -253,6 +271,12 @@ export class FakeMessage {
     const menu = this.components.find((c) => c.type === ComponentType.StringSelect);
     return menu ? { customId: menu.custom_id!, options: menu.options ?? [], message: this } : null;
   }
+  get channelMenu(): FakeChannelMenu | null {
+    const menu = this.components.find((c) => c.type === ComponentType.ChannelSelect);
+    return menu
+      ? { customId: menu.custom_id!, types: menu.channel_types ?? [], picked: menu.default_values?.[0]?.id ?? null, message: this }
+      : null;
+  }
   inGuild(): boolean {
     return true;
   }
@@ -260,7 +284,7 @@ export class FakeMessage {
     this.loboReactions.push(emoji);
   }
   async edit(payload: Payload): Promise<this> {
-    checkLength(payload);
+    checkLimits(payload);
     this.payload = { ...this.payload, ...payload };
     return this;
   }
@@ -273,6 +297,13 @@ export class FakeChannel {
   readonly id = snowflake();
   readonly type = ChannelType.GuildText;
   readonly parentId = null;
+  /** The category it sits in, if any. */
+  parent: { rawPosition: number } | null = null;
+  /** Its place in the list, within its category. Channels are created from top to bottom. */
+  rawPosition: number;
+  /** What lobo isn't allowed to do here. */
+  denied: PermissionResolvable = [];
+  private deleted = false;
   /** Set this to make lobo's next posts here fail. */
   failWith: Error | null = null;
   private readonly all = new Collection<string, FakeMessage>();
@@ -298,7 +329,9 @@ export class FakeChannel {
   constructor(
     readonly guild: FakeServer,
     readonly name: string,
-  ) {}
+  ) {
+    this.rawPosition = guild.channels.cache.size;
+  }
 
   get client(): FakeClient {
     return this.guild.client;
@@ -321,12 +354,28 @@ export class FakeChannel {
   }
   async send(payload: Payload): Promise<FakeMessage> {
     if (this.failWith) throw this.failWith;
-    checkLength(payload);
+    if (this.deleted || !this.guild.channels.cache.has(this.id)) throw apiError(RESTJSONErrorCodes.UnknownChannel);
+    if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
+    if (!this.permissionsFor().has(PermissionFlagsBits.SendMessages)) throw apiError(RESTJSONErrorCodes.MissingPermissions);
+    checkLimits(payload);
     return this.store(this.client.user, payload);
   }
   async sendTyping(): Promise<void> {}
+  /** Someone deletes this channel, and lobo hears about it. */
+  delete(): void {
+    this.deleted = true;
+    this.guild.channels.cache.delete(this.id);
+  }
+  /** What Discord answers when lobo asks for this channel. */
+  lookUp(): this {
+    if (this.deleted) throw apiError(RESTJSONErrorCodes.UnknownChannel);
+    if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
+    return this;
+  }
   permissionsFor(): PermissionsBitField {
-    return new PermissionsBitField(PermissionsBitField.All);
+    const all = new PermissionsBitField(PermissionsBitField.All);
+    // Nothing can be denied to an administrator, so lobo isn't one where something is.
+    return new PermissionsBitField(this.denied).bitfield ? all.remove(this.denied, PermissionFlagsBits.Administrator) : all;
   }
   isTextBased(): boolean {
     return true;
@@ -347,7 +396,26 @@ export class FakeChannel {
 
 export class FakeServer {
   readonly ownerId = snowflake();
-  readonly channels = { cache: new Collection<string, FakeChannel>() };
+  /** Off during a Discord outage. */
+  available = true;
+  /** When lobo joined, as Discord tells it. Unknown during an outage. */
+  joinedTimestamp = Date.parse('2026-01-01T00:00:00Z');
+  /** Where Discord itself posts, like "ana joined". A server can turn it off. */
+  systemChannel: FakeChannel | null = null;
+  readonly channels = {
+    /** Like in discord.js, also holds any channel picked in a menu here, even a deleted one. */
+    cache: new Collection<string, FakeChannel>(),
+    /** Always asks Discord, like `force: true` does. */
+    fetch: async (id: string, _options: { force: true }): Promise<FakeChannel> => {
+      const channel = this.channels.cache.get(id);
+      if (!channel) throw apiError(RESTJSONErrorCodes.UnknownChannel);
+      channel.lookUp();
+      if (channel.guild !== this) {
+        throw Object.assign(new Error('Not in this server'), { code: DiscordjsErrorCodes.GuildChannelUnowned });
+      }
+      return channel;
+    },
+  };
   readonly roles = { cache: new Collection<string, FakeRole>() };
   /** Discord's own event calendar. */
   readonly scheduledEvents = {
@@ -379,6 +447,10 @@ export class FakeServer {
       },
     };
     cache.set(client.user.id, this.members.me);
+  }
+
+  get joinedAt(): Date {
+    return new Date(this.available ? this.joinedTimestamp : NaN);
   }
 
   get memberCount(): number {
@@ -463,6 +535,10 @@ export class FakeClient {
     };
     return this.on(name, wrapped);
   }
+  /** For a restart: the bot that was listening is gone. */
+  removeAllListeners(): void {
+    this.listeners.clear();
+  }
   /** Unlike the real client, resolves once every handler has finished. */
   async emit(name: string, ...args: unknown[]): Promise<void> {
     await Promise.all((this.listeners.get(name) ?? []).map((listener) => listener(...args)));
@@ -475,13 +551,15 @@ export class BotInteraction {
   deferred = false;
   private readonly answers: Payload[] = [];
   private deferredFlags: unknown;
+  /** Set once lobo said he'll change the message that was clicked. */
+  private updating = false;
   /** For assertions: the form lobo opened, if any. */
   modal: APIModalInteractionResponseCallbackData | null = null;
   /** Set this to make Discord refuse lobo's next answer. */
   refuse: ((payload: Payload) => Error) | null = null;
 
   constructor(
-    private readonly kind: 'command' | 'button' | 'modal' | 'select',
+    private readonly kind: 'command' | 'button' | 'modal' | 'select' | 'channelSelect',
     readonly member: FakeMember,
     readonly channel: FakeChannel,
     readonly message: FakeMessage | null = null,
@@ -536,6 +614,12 @@ export class BotInteraction {
   isStringSelectMenu(): boolean {
     return this.kind === 'select';
   }
+  isChannelSelectMenu(): boolean {
+    return this.kind === 'channelSelect';
+  }
+  isMessageComponent(): boolean {
+    return this.isButton() || this.isStringSelectMenu() || this.isChannelSelectMenu();
+  }
   isModalSubmit(): boolean {
     return this.kind === 'modal';
   }
@@ -545,7 +629,7 @@ export class BotInteraction {
     if (this.replied || this.deferred) throw apiError(RESTJSONErrorCodes.InteractionHasAlreadyBeenAcknowledged);
   }
   private accept(payload: Payload): void {
-    checkLength(payload);
+    checkLimits(payload);
     const error = this.refuse?.(payload);
     this.refuse = null;
     if (error) throw error;
@@ -561,14 +645,23 @@ export class BotInteraction {
     this.deferred = true;
     this.deferredFlags = payload.flags;
   }
+  async deferUpdate(): Promise<void> {
+    this.first();
+    this.deferred = true;
+    this.updating = true;
+  }
   async editReply(payload: Payload): Promise<void> {
     this.accept(payload);
     if (!this.replied && !this.deferred) throw new Error('Edited a reply before sending one');
     this.replied = true;
+    if (this.updating) {
+      await this.message?.edit(payload);
+      return;
+    }
     this.answers.splice(0, 1, { flags: this.deferredFlags ?? this.answers[0]?.flags, ...payload });
   }
   async followUp(payload: Payload): Promise<void> {
-    checkLength(payload);
+    checkLimits(payload);
     if (!this.replied && !this.deferred) throw new Error('Followed up before replying');
     this.answers.push(payload);
   }
