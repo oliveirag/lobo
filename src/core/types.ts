@@ -91,6 +91,7 @@ export interface SetupChannel {
   permissions(guildId: string): Promise<PermissionsString[]>;
   /** The channels it posts in now. Usually none or one. */
   current(guildId: string): Promise<string[]>;
+  /** Also runs when the same channel is picked again. */
   choose(client: Client, guildId: string, channelId: string): Promise<void>;
 }
 

@@ -158,8 +158,12 @@ export class TestBot {
   }
 
   /** Discord tells lobo which servers he is in. Those in an outage come later, with `recovers()`. */
-  connected(): Promise<void> {
-    return this.client.emit(Events.ClientReady, this.client);
+  async connected(): Promise<void> {
+    const servers = [...this.client.guilds.cache.values()].filter((s) => s.available);
+    for (const server of servers) server.available = false;
+    // discord.js calls every server available again while starting, one by one.
+    await Promise.all(servers.map((s) => this.recovers(s)));
+    await this.client.emit(Events.ClientReady, this.client);
   }
 
   /** Stops lobo and starts him again, with the same servers, messages and database. Connects right away. */
@@ -216,6 +220,8 @@ export class TestBot {
 
   /** Picks a channel in the menu that lists them all. */
   async pick(member: FakeMember, menu: FakeChannelMenu, channel: FakeChannel) {
+    // discord.js does this with the channel that comes with the click, before lobo sees it.
+    member.guild.channels.cache.set(channel.id, channel);
     const interaction = Object.assign(new BotInteraction('channelSelect', member, menu.message.channel, menu.message), {
       customId: menu.customId,
       values: [channel.id],

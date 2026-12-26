@@ -23,7 +23,8 @@ him to.
 He also joins with fewer, but whatever needs a missing one won't work. Drag lobo's role above the roles he should give out or moderate.
 
 When he joins, he says hello once, in the server's system channel or the first text channel he can talk in. If he can't talk anywhere,
-he stays quiet and everything below still works.
+he stays quiet and everything below still works. If you host your own copy, start it before you add him to a server, or he skips that
+first hello.
 
 ### Set up lobo
 
@@ -31,7 +32,7 @@ Run `/setup`. It needs Manage Server, and only you see it. Run it again whenever
 
 1. In the menu, tick what should be on. Chat, fun, utilities and moderation work from the start. Team tools and GitHub and Jira posts start off.
 2. Logs, suggestions, welcome messages and the deadlines in Team tools need a channel. Press their button and pick one. If lobo can't
-   post there, he tells you which permissions he is missing.
+   post there, or can't anymore, `/setup` says which permissions he is missing.
 3. Automod does nothing until you turn on a rule with `/config automod rule`, and new members get no role until you add one with
    `/config roles autorole-add`.
 

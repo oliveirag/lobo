@@ -165,6 +165,19 @@ describe('/setup', () => {
       expect(a.channel('deadlines').sent.map((m) => m.text)).toEqual([expect.stringContaining('Upcoming deadlines')]);
     });
 
+    it('posts the board when the channel is picked again after a hiccup', async () => {
+      const panel = await open(mia);
+      await toggle(mia, panel, 'Team tools');
+      await openFeature(mia, panel, 'Team tools');
+      const menu = panel.channelMenu!;
+      a.channel('deadlines').failWith = new Error('Discord hiccup');
+      await bot.pick(mia, menu, a.channel('deadlines'));
+      expect(bot.errors.splice(0)).toHaveLength(1);
+      a.channel('deadlines').failWith = null;
+      await bot.pick(mia, menu, a.channel('deadlines'));
+      expect(a.channel('deadlines').sent).toHaveLength(1);
+    });
+
     it("says which permissions are missing, and doesn't change anything", async () => {
       a.channel('staff').denied = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.EmbedLinks];
       const panel = await openFeature(mia, await open(mia), 'Logs');
@@ -177,6 +190,29 @@ describe('/setup', () => {
       await bot.pick(mia, panel.channelMenu!, a.channel('staff'));
       expect(panel.text).toContain(`Logs now post in ${a.channel('staff')}`);
       expect(panel.text).not.toContain("can't post");
+    });
+
+    it("says when lobo can't post in the chosen channel anymore, and why", async () => {
+      const panel = await openFeature(mia, await open(mia), 'Logs');
+      await bot.pick(mia, panel.channelMenu!, a.channel('mod-log'));
+      a.channel('mod-log').denied = PermissionFlagsBits.SendMessages;
+      const problem = `I can't post in ${a.channel('mod-log')}. I'm missing Send Messages there.`;
+      const again = await open(mia);
+      expect(again.text).toContain(problem);
+      expect(again.text).not.toContain('Logs post in');
+      expect((await openFeature(mia, again, 'Logs')).text).toContain(problem);
+      a.channel('mod-log').denied = [];
+      expect((await open(mia)).text).toContain(`Logs post in ${a.channel('mod-log')}`);
+    });
+
+    it('says when one of several log channels is gone, and that picking one moves them all', async () => {
+      await bot.command(mia, 'config logs set', { kind: 'members', channel: a.channel('old') });
+      await bot.command(mia, 'config logs set', { kind: 'voice', channel: a.channel('other') });
+      expect((await openFeature(mia, await open(mia), 'Logs')).text).toContain('Picking one moves them all there');
+      a.channel('other').delete();
+      const panel = await open(mia);
+      expect(panel.text).toContain(`Logs post in ${a.channel('old')}.`);
+      expect(panel.text).toContain('Another channel they used is gone');
     });
 
     it('also needs to open threads for suggestions, unless they are off', async () => {
@@ -192,14 +228,14 @@ describe('/setup', () => {
     it('says so when the channel was deleted, before or after choosing it', async () => {
       const panel = await openFeature(mia, await open(mia), 'Logs');
       const gone = a.channel('gone');
-      a.channels.cache.delete(gone.id);
+      gone.delete();
       await bot.pick(mia, panel.channelMenu!, gone);
-      expect(panel.text).toContain('That channel is gone');
+      expect(panel.text).toContain("I can't find that channel");
       expect(panel.text).toContain('Logs need a channel');
 
       const second = a.channel('second');
       await bot.pick(mia, panel.channelMenu!, second);
-      a.channels.cache.delete(second.id);
+      second.delete();
       const again = await open(mia);
       expect(again.text).toContain('Logs lost their channel');
       expect((await openFeature(mia, again, 'Logs')).channelMenu!.picked).toBeNull();
@@ -210,9 +246,20 @@ describe('/setup', () => {
     it("never takes another server's channel", async () => {
       const panel = await openFeature(mia, await open(mia), 'Logs');
       await bot.pick(mia, panel.channelMenu!, b.channel('general'));
-      expect(panel.text).toContain('That channel is gone');
+      expect(panel.text).toContain("I can't find that channel");
+      expect((await open(mia)).text).toContain('Logs need a channel');
       await bot.memberJoins(a.member('cy'));
       expect(b.channel('general').sent).toEqual([]);
+    });
+
+    it("says nothing about lobo's permissions in another server's channel", async () => {
+      const panel = await openFeature(mia, await open(mia), 'Logs');
+      for (const denied of [PermissionFlagsBits.SendMessages, PermissionFlagsBits.ViewChannel]) {
+        b.channel('general').denied = denied;
+        await bot.pick(mia, panel.channelMenu!, b.channel('general'));
+        expect(panel.text).toContain("I can't find that channel");
+        expect(panel.text).not.toContain("I'm missing");
+      }
     });
 
     it('goes back when the feature was turned off meanwhile', async () => {

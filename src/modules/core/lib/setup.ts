@@ -3,10 +3,14 @@ import {
   ButtonBuilder,
   ButtonStyle,
   ChannelSelectMenuBuilder,
+  DiscordjsErrorCodes,
+  RESTJSONErrorCodes,
   StringSelectMenuBuilder,
   type EmbedBuilder,
   type Guild,
+  type GuildBasedChannel,
   type MessageActionRowComponentBuilder,
+  type PermissionsString,
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
 import { getDisabledModules, isModuleEnabled, setModuleEnabled } from '../../../core/guildConfig.js';
@@ -52,13 +56,30 @@ function features(registry: Registry): LoadedModule[] {
     .sort((x, y) => rank(x) - rank(y) || titleOf(x).localeCompare(titleOf(y)));
 }
 
-/** Where it posts now, leaving out channels that were deleted. */
-async function channelStatus(channel: SetupChannel, guild: Guild): Promise<{ text: string; ids: string[] }> {
-  const saved = await channel.current(guild.id);
-  const ids = saved.filter((id) => guild.channels.cache.has(id));
-  if (ids.length > 0) return { ids, text: `${channel.what} post in ${list(ids.map((id) => `<#${id}>`))}.` };
-  const problem = saved.length > 0 ? `lost their channel, so they don't post. Pick a new one` : `need a channel`;
-  return { ids, text: `${channel.what} ${problem}.` };
+/** "ViewChannel" is "View Channel" in Discord's settings. */
+const readable = (permission: string): string => permission.replace(/(?<=[a-z])(?=[A-Z])/g, ' ');
+
+/** Why lobo can't post in a channel, or null if he can. */
+function whyNot(channel: GuildBasedChannel, needed: PermissionsString[]): string | null {
+  const missing = channel.permissionsFor(channel.client.user)?.missing(needed) ?? needed;
+  return missing.length > 0 ? `✕ I can't post in ${channel}. I'm missing ${list(missing.map(readable))} there.` : null;
+}
+
+/** Where it posts now, and what's wrong with those channels. */
+async function channelStatus({ what, current, permissions }: SetupChannel, guild: Guild): Promise<{ text: string; ids: string[] }> {
+  const saved = await current(guild.id);
+  if (saved.length === 0) return { ids: [], text: `${what} need a channel.` };
+  const channels = saved.flatMap((id) => guild.channels.cache.get(id) ?? []);
+  if (channels.length === 0) return { ids: [], text: `${what} lost their channel, so they don't post. Pick a new one.` };
+
+  const needed = await permissions(guild.id);
+  const working = channels.filter((c) => !whyNot(c, needed));
+  const lines = [
+    ...(working.length > 0 ? [`${what} post in ${list(working.map(String))}.`] : []),
+    ...channels.flatMap((c) => whyNot(c, needed) ?? []),
+    ...(channels.length < saved.length ? ['✕ Another channel they used is gone.'] : []),
+  ];
+  return { ids: channels.map((c) => c.id), text: lines.join(' ') };
 }
 
 async function featureLine(m: LoadedModule, on: boolean, guild: Guild): Promise<string> {
@@ -129,8 +150,22 @@ export async function featureScreen(visit: Visit, name: string, note?: string): 
   return { embeds: [info(lines.join('\n'), titleOf(m))], components };
 }
 
-/** "ViewChannel" is "View Channel" in Discord's settings. */
-const readable = (permission: string): string => permission.replace(/(?<=[a-z])(?=[A-Z])/g, ' ');
+/**
+ * Whether a picked channel is in this server, or is but lobo can't see it. Asks Discord, because discord.js caches any
+ * channel a click names, even a deleted one or another server's.
+ */
+async function lookUp(guild: Guild, channel: GuildBasedChannel): Promise<'here' | 'hidden' | 'gone'> {
+  try {
+    await guild.channels.fetch(channel.id, { force: true });
+    return 'here';
+  } catch (error) {
+    const { code } = error as { code?: unknown };
+    if (code === RESTJSONErrorCodes.MissingAccess) return channel.guildId === guild.id ? 'hidden' : 'gone';
+    if (code !== RESTJSONErrorCodes.UnknownChannel && code !== DiscordjsErrorCodes.GuildChannelUnowned) throw error;
+    guild.channels.cache.delete(channel.id);
+    return 'gone';
+  }
+}
 
 /** Makes a feature post in a channel, if lobo can. */
 export async function chooseChannel(visit: Visit, name: string, channelId: string): Promise<Screen> {
@@ -139,18 +174,12 @@ export async function chooseChannel(visit: Visit, name: string, channelId: strin
   const setting = m?.setup?.channel;
   if (!m || !setting || !(await isModuleEnabled(guild.id, m.meta))) return featureScreen(visit, name);
 
-  // Only from this server's own channels, whatever the click says.
+  // Only this server's own channels, whatever the click says. That comes first, so nothing is said about any other.
   const channel = guild.channels.cache.get(channelId);
-  if (!channel || !setting.types.includes(channel.type)) {
-    return featureScreen(visit, name, '✕ That channel is gone. Pick another one.');
-  }
-  const needed = await setting.permissions(guild.id);
-  const missing = channel.permissionsFor(guild.client.user)?.missing(needed) ?? needed;
-  if (missing.length > 0) {
-    const problem = `✕ I can't post in ${channel}. I'm missing ${list(missing.map(readable))} there.`;
-    return featureScreen(visit, name, `${problem} Fix that, then pick it again. Nothing changed.`);
-  }
-  const current = await setting.current(guild.id);
-  if (current.length !== 1 || current[0] !== channel.id) await setting.choose(guild.client, guild.id, channel.id);
+  const found = channel && setting.types.includes(channel.type) ? await lookUp(guild, channel) : 'gone';
+  const problem = channel && found !== 'gone' ? whyNot(channel, await setting.permissions(guild.id)) : null;
+  if (problem) return featureScreen(visit, name, `${problem} Fix that, then pick it again. Nothing changed.`);
+  if (!channel || found !== 'here') return featureScreen(visit, name, "✕ I can't find that channel here. Pick another one.");
+  await setting.choose(guild.client, guild.id, channel.id);
   return featureScreen(visit, name, `✓ ${setting.what} now post in ${channel}.`);
 }

@@ -2,6 +2,7 @@ import {
   ChannelType,
   Collection,
   ComponentType,
+  DiscordjsErrorCodes,
   Guild,
   MessageFlags,
   PermissionFlagsBits,
@@ -302,6 +303,7 @@ export class FakeChannel {
   rawPosition: number;
   /** What lobo isn't allowed to do here. */
   denied: PermissionResolvable = [];
+  private deleted = false;
   /** Set this to make lobo's next posts here fail. */
   failWith: Error | null = null;
   private readonly all = new Collection<string, FakeMessage>();
@@ -352,13 +354,24 @@ export class FakeChannel {
   }
   async send(payload: Payload): Promise<FakeMessage> {
     if (this.failWith) throw this.failWith;
-    if (!this.guild.channels.cache.has(this.id)) throw apiError(RESTJSONErrorCodes.UnknownChannel);
+    if (this.deleted || !this.guild.channels.cache.has(this.id)) throw apiError(RESTJSONErrorCodes.UnknownChannel);
     if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
     if (!this.permissionsFor().has(PermissionFlagsBits.SendMessages)) throw apiError(RESTJSONErrorCodes.MissingPermissions);
     checkLimits(payload);
     return this.store(this.client.user, payload);
   }
   async sendTyping(): Promise<void> {}
+  /** Someone deletes this channel, and lobo hears about it. */
+  delete(): void {
+    this.deleted = true;
+    this.guild.channels.cache.delete(this.id);
+  }
+  /** What Discord answers when lobo asks for this channel. */
+  lookUp(): this {
+    if (this.deleted) throw apiError(RESTJSONErrorCodes.UnknownChannel);
+    if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
+    return this;
+  }
   permissionsFor(): PermissionsBitField {
     const all = new PermissionsBitField(PermissionsBitField.All);
     // Nothing can be denied to an administrator, so lobo isn't one where something is.
@@ -389,7 +402,20 @@ export class FakeServer {
   joinedTimestamp = Date.parse('2026-01-01T00:00:00Z');
   /** Where Discord itself posts, like "ana joined". A server can turn it off. */
   systemChannel: FakeChannel | null = null;
-  readonly channels = { cache: new Collection<string, FakeChannel>() };
+  readonly channels = {
+    /** Like in discord.js, also holds any channel picked in a menu here, even a deleted one. */
+    cache: new Collection<string, FakeChannel>(),
+    /** Always asks Discord, like `force: true` does. */
+    fetch: async (id: string, _options: { force: true }): Promise<FakeChannel> => {
+      const channel = this.channels.cache.get(id);
+      if (!channel) throw apiError(RESTJSONErrorCodes.UnknownChannel);
+      channel.lookUp();
+      if (channel.guild !== this) {
+        throw Object.assign(new Error('Not in this server'), { code: DiscordjsErrorCodes.GuildChannelUnowned });
+      }
+      return channel;
+    },
+  };
   readonly roles = { cache: new Collection<string, FakeRole>() };
   /** Discord's own event calendar. */
   readonly scheduledEvents = {

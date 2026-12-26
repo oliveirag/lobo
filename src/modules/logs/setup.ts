@@ -20,6 +20,9 @@ export default setupSection({
     const routes = await getRoutes(guildId);
     if (routes.size === 0) return ['Picking one logs everything there. `/config logs` can split it up later.'];
     const off = LOG_KINDS.filter((kind) => !routes.has(kind));
-    return off.length > 0 ? [`Off: ${off.join(', ')}. Turn one on with \`/config logs set\`.`] : [];
+    return [
+      ...(new Set(routes.values()).size > 1 ? ['Picking one moves them all there.'] : []),
+      ...(off.length > 0 ? [`Off: ${off.join(', ')}. Turn one on with \`/config logs set\`.`] : []),
+    ];
   },
 });

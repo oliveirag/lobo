@@ -27,7 +27,8 @@ export default setupSection({
       return id ? [id] : [];
     },
     async choose(client, guildId, channelId) {
-      await updateSettings(guildId, { deadlineChannelId: channelId, boardMessageId: null });
+      const { deadlineChannelId } = await getSettings(guildId);
+      if (deadlineChannelId !== channelId) await updateSettings(guildId, { deadlineChannelId: channelId, boardMessageId: null });
       await refreshBoard(client, guildId);
     },
   },
