@@ -38,7 +38,6 @@ export async function resetDb(): Promise<void> {
   await prisma.sdDeadline.deleteMany();
   await prisma.sdMember.deleteMany();
   await prisma.sdSettings.deleteMany();
-  await prisma.devEvent.deleteMany();
   await prisma.devFeed.deleteMany();
   await prisma.feedConnection.deleteMany();
   await prisma.feedEvent.deleteMany();
@@ -47,5 +46,6 @@ export async function resetDb(): Promise<void> {
   await prisma.guildConfig.deleteMany();
   await prisma.moduleChoice.deleteMany();
   await prisma.server.deleteMany();
+  await prisma.serverRemoval.deleteMany();
   forgetMemory();
 }
