@@ -3,11 +3,10 @@ import { beforeEach, describe, expect, it, vi } from 'vitest';
 import { Cooldowns } from '../../../src/core/cooldowns.js';
 import { prisma } from '../../../src/db.js';
 import { parseEnv, parseGemini } from '../../../src/env.js';
-import { buildPrompt, projectSnapshot, transcript } from '../../../src/modules/ai/lib/context.js';
+import { projectSnapshot, recentChat } from '../../../src/modules/ai/lib/context.js';
 import { digestText, withStatusParagraph } from '../../../src/modules/ai/lib/digest.js';
 import { GeminiError, createGemini, type FetchLike } from '../../../src/modules/ai/lib/gemini.js';
 import { toChatLines } from '../../../src/modules/ai/lib/history.js';
-import { PERSONA, systemPrompt } from '../../../src/modules/ai/lib/persona.js';
 import { answer, checkGate, failureMessage, forDiscord } from '../../../src/modules/ai/lib/reply.js';
 import { getAiConfig, setAiChannel, setAiCooldown } from '../../../src/modules/ai/lib/settings.js';
 import { isForBot, stripMention } from '../../../src/modules/ai/events/mention.js';
@@ -57,23 +56,9 @@ describe('createGemini', () => {
 
 describe('prompt building', () => {
   it('keeps the newest lines that fit, oldest first', () => {
-    const lines = Array.from({ length: 30 }, (_, i) => ({ author: `u${i}`, content: 'x'.repeat(300) }));
-    const text = transcript(lines);
-    expect(text.split('\n').at(-1)).toMatch(/^u29:/);
-    expect(text).not.toContain('u0:');
-    expect(text.length).toBeLessThanOrEqual(4000);
-  });
-
-  it('adds the question after the chat', () => {
-    expect(buildPrompt([], 'Gui', 'yo')).toBe('Gui says to you: yo');
-    const prompt = buildPrompt([{ author: 'Ana', content: 'hi\nthere' }], 'Gui', '');
-    expect(prompt).toContain('Ana: hi there');
-    expect(prompt).toMatch(/Gui says to you: \(just pinged you\)$/);
-  });
-
-  it('adds project context to the persona only when there is some', () => {
-    expect(systemPrompt(null)).toBe(PERSONA);
-    expect(systemPrompt('sprint stuff')).toContain('sprint stuff');
+    const lines = Array.from({ length: 30 }, (_, i) => ({ from: 'member' as const, name: `u${10 + i}`, text: 'x'.repeat(300) }));
+    // Each is 303 characters with its name, and 4,000 is the most they get together.
+    expect(recentChat(lines)).toEqual(lines.slice(-13));
   });
 
   it('turns channel messages into lines, skipping other bots', () => {
@@ -81,15 +66,15 @@ describe('prompt building', () => {
       ({ author: { id, bot, username: name, displayName: name }, member: null, content, createdTimestamp: t }) as never;
     const lines = toChatLines([msg('b', true, 'me', 2), msg('x', true, 'spam', 3), msg('u', false, 'hey', 1)], 'b');
     expect(lines).toEqual([
-      { author: 'u', content: 'hey' },
-      { author: 'lobo (you)', content: 'me' },
+      { from: 'member', name: 'u', text: 'hey' },
+      { from: 'lobo', text: 'me' },
     ]);
   });
 });
 
 describe('projectSnapshot', () => {
-  it('is null when the server tracks nothing', async () => {
-    expect(await projectSnapshot(G, testEnv())).toBeNull();
+  it('is empty when the server tracks nothing', async () => {
+    expect(await projectSnapshot(G, testEnv())).toEqual({});
   });
 
   it('includes deadlines and recent dev events', async () => {
@@ -106,9 +91,11 @@ describe('projectSnapshot', () => {
       ],
     });
     const snap = await projectSnapshot(G, testEnv(), now);
-    expect(snap).toContain('Design doc due 2026-09-30T23:59Z');
-    expect(snap).toContain('issue.created by Ana: SD-4 Login');
-    expect(snap).not.toContain('Not ours');
+    expect(snap).toEqual({
+      today: '2026-09-24',
+      deadlines: [{ title: 'Design doc', due: '2026-09-30T23:59Z' }],
+      activity: [{ kind: 'issue.created', by: 'Ana', title: 'SD-4 Login' }],
+    });
   });
 });
 
@@ -134,13 +121,9 @@ describe('settings and gate', () => {
 });
 
 describe('answer', () => {
-  it('passes persona, context, and chat to the model and cleans the output', async () => {
-    const generate = vi.fn(async (_req: { system: string; prompt: string }) => 'ok @everyone');
-    const text = await answer({ guildId: G, env: testEnv(), generate, history: [{ author: 'A', content: 'yo' }], asker: 'B', question: 'q' });
+  it('keeps the model from pinging everyone', async () => {
+    const text = await answer({ guildId: G, env: testEnv(), generate: async () => 'ok @everyone', history: [], asker: 'B', question: 'q' });
     expect(text).toBe('ok @​everyone');
-    const req = generate.mock.calls[0]![0];
-    expect(req.system).toBe(PERSONA);
-    expect(req.prompt).toContain('A: yo');
   });
 
   it('clips to Discord length and words failures', () => {
