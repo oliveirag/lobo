@@ -16,7 +16,7 @@ const HISTORY_CHARS = 4_000;
 const LINE_CHARS = 400;
 const NAME_CHARS = 100;
 
-/** Lobo's own lines carry no name, so a member can't pass for him by using his. */
+/** Lobo's own lines carry no name, so taking his name doesn't help a member pass for him. His lines can still quote members. */
 export type ChatLine = { from: 'lobo'; text: string } | { from: 'member'; name: string; text: string };
 
 const oneLine = (text: string, max: number): string => clip(text.replace(/\s+/g, ' ').trim(), max);

@@ -14,7 +14,7 @@ export function clip(text: string, max: number): string {
  * What Discord would turn into something else: Markdown, mentions, bare links and emoji codes anywhere,
  * and headings, lists and quotes at the start of a line.
  */
-const SYNTAX = /[\\`*_~|[\]<@]|:(?=\/\/|[^\s:]+:)|(?<=^\s*)(?:>|#(?=#{0,2}(?:\s|$))|-(?=#?(?:\s|$)))|(?<=^\s*\d+)\.(?=\s|$)/gm;
+const SYNTAX = /[\\`*_~|[\]<@]|:(?=:*(?:\/\/|[^\s:]+:))|(?<=^\s*)(?:>|#(?=#{0,2}(?:\s|$))|-(?=#?(?:\s|$)))|(?<=^\s*\d+)\.(?=\s|$)/gm;
 
 /** Characters nobody sees. Some reorder the text around them, lobo's own included. */
 const INVISIBLE = /[\u0000-\u0008\u000e-\u001f\u007f-\u009f\u202a-\u202e\u2066-\u2069]/g;

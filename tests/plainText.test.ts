@@ -41,6 +41,7 @@ describe('text from GitHub in feed posts', () => {
     ['mentions', '<@123> <@&1> <#2> @everyone', '\\<\\@123> \\<\\@&1> \\<#2> \\@everyone'],
     ['a timestamp, an emoji and a command', '<t:1:R> <:a:1> </ask:1>', '\\<t\\:1:R> \\<\\:a:1> \\</ask:1>'],
     ['an emoji code', ':bug: fix', '\\:bug: fix'],
+    ['a path in code', 'use std::fmt::Display, a::b, x:://y', 'use std\\:\\:fmt::Display, a::b, x\\:\\://y'],
     ['styles', '**a** __b__ ~~c~~ ||d|| `e`', '\\*\\*a\\*\\* \\_\\_b\\_\\_ \\~\\~c\\~\\~ \\|\\|d\\|\\| \\`e\\`'],
     ['its own backslashes', '\\[a](b) C:\\dir', '\\\\\\[a\\](b) C:\\\\dir'],
     ['an ordinary title', 'fix_user_id in *.ts (#42)', 'fix\\_user\\_id in \\*.ts (#42)'],
@@ -55,12 +56,15 @@ describe('text from GitHub in feed posts', () => {
     ['-# Small print', '\\-# Small print'],
     ['- One thing', '\\- One thing'],
     ['1. One thing', '1\\. One thing'],
+    ['#', '\\#'],
+    ['-', '\\-'],
     ['> A quote', '\\> A quote'],
     ['>>> A quote', '\\>>> A quote'],
     ['v1.2.0', 'v1.2.0'],
     ['1.2.0', '1.2.0'],
     ['#1 release', '#1 release'],
     ['One\n# Two', 'One # Two'],
+    ['One\r# Two\u2028# Three\u2029# Four', 'One # Two # Three # Four'],
     ['Ship\u202e gnp.exe', 'Ship gnp.exe'],
   ])('shows the release name %j as written', async (name, shown) => {
     expect((await posted('release', release(name))).title).toBe(shown);
@@ -98,6 +102,7 @@ describe('text from GitHub in feed posts', () => {
   it.each([
     ['breaks out of the link', 'https://github.com/) [sign in](https://example.com', '`a000000` One'],
     ['holds a space', 'https://github.com/o r', '`a000000` One'],
+    ['is too long to fit', `https://github.com/${'o'.repeat(5_000)}`, '`a000000` One'],
     ["isn't a web page", 'discord://-/channels/1', '`a000000` One'],
   ])('shows a commit without its link when the address %s', async (_name, url, line) => {
     const payload = push(['One']);
@@ -245,6 +250,12 @@ describe('text from Jira in /sprint', () => {
         'By person': '\\<\\@123> 1/2',
       },
     });
+  });
+
+  it("leaves out a goal and a name with nothing to see in them", async () => {
+    const { goal, fields } = await sprint('Sprint 1', [{ key: 'APP-1', summary: 'Docs', assignee: '\u202e' }], '\u202e');
+    expect(goal).toBeUndefined();
+    expect(fields['By person']).toBe('someone 0/1');
   });
 
   it('cuts long texts without bringing their Markdown back', async () => {
