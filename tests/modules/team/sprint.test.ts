@@ -24,8 +24,8 @@ describe('findAccountId', () => {
 describe('activeSprint', () => {
   it('reads the goal and end date', async () => {
     const sprint = { id: 31, name: 'Sprint 4', goal: ' Ship login ', endDate: '2026-10-02T21:00:00.000Z' };
-    const get = async (path: string) => (path.includes('/issue') ? { issues: [] } : { values: path.includes('/sprint') ? [sprint] : [{ id: 9 }] });
-    expect(await activeSprint({ get }, 'SD')).toEqual({ name: 'Sprint 4', goal: 'Ship login', endDate: new Date('2026-10-02T21:00:00Z'), issues: [] });
+    const get = async (path: string) => (path.includes('/issue') ? { issues: [{ key: 'SD-1', fields: {} }] } : { values: path.includes('/sprint') ? [sprint] : [{ id: 9 }] });
+    expect(await activeSprint({ get }, 'SD')).toMatchObject({ name: 'Sprint 4', goal: 'Ship login', endDate: new Date('2026-10-02T21:00:00Z') });
   });
 });
 

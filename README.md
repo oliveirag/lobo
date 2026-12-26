@@ -152,7 +152,8 @@ default `gemini-2.5-flash`).
 
 - `/ask question`: answers in the channel. It reads the last 15 messages there for context.
 - @mention lobo in your message to talk to it. Replying to one of its messages without tagging it gets no answer.
-- It also sees the server's deadlines, recent activity from its feeds, and the active sprint if Jira is connected.
+- It also sees the server's deadlines, recent activity from its feeds, and the active sprint if Jira is connected and
+  Team tools are on.
 
 It's on in every channel. Turn it off in one with `/config ai channel #channel enabled:false` (threads follow
 their channel). `/config ai cooldown seconds` sets the per-person wait (default 20s, owners skip it).

@@ -266,16 +266,21 @@ export class TestBot {
     const body = JSON.stringify(payload);
     return this.post(url, body, { 'content-type': 'application/json', ...headers(body) });
   }
-  /** Opens a page of lobo's in a browser. `code` is the one it shows for connecting Jira, if any. */
+  /** Opens a page of lobo's in a browser. `address` is where it ends up, `code` the one it shows for connecting Jira, if any. */
   async browse(url: string) {
-    const response = await this.http.inject({ method: 'GET', url: url.replace(PUBLIC_URL, '') });
+    let address = url.replace(PUBLIC_URL, '');
+    let response = await this.http.inject({ method: 'GET', url: address });
+    if (response.statusCode === 303) {
+      address = String(response.headers.location);
+      response = await this.http.inject({ method: 'GET', url: address });
+    }
     const text = response.body
       .replace(/<style>.*?<\/style>/gs, '')
       .replace(/<[^>]+>/g, ' ')
       .replace(/&#39;/g, "'")
       .replace(/\s+/g, ' ')
       .trim();
-    return { status: response.statusCode, headers: response.headers, html: response.body, text, code: /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/.exec(text)?.[0] ?? null };
+    return { address, status: response.statusCode, headers: response.headers, html: response.body, text, code: /\b[A-Z0-9]{4}-[A-Z0-9]{4}\b/.exec(text)?.[0] ?? null };
   }
 
   /** Asks for a page without its content, like some link checkers do. */

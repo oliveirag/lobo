@@ -46,6 +46,7 @@ async function connected(server: FakeServer, name: string) {
 }
 /** Someone new each time, because /sprint makes people wait. */
 const sprint = (server: FakeServer) => bot.command(server.member('someone'), 'sprint');
+const boardsAsked = () => bot.atlassian.requests.flatMap((r) => /\/board\/(\d+)\/sprint$/.exec(r)?.[1] ?? []);
 const renewalsIn = (requests: string[]) => requests.filter((r) => r === 'POST auth.atlassian.com/oauth/token').length;
 
 describe('connecting Jira', () => {
@@ -106,6 +107,93 @@ describe('connecting Jira', () => {
           : undefined;
       expect((await bot.command(a.member('al'), 'sprint')).text).not.toContain('Salaries');
       expect(filter).toBe('project = "APP"');
+    });
+
+    it("skips sprints on a shared board that have none of the followed project's issues", async () => {
+      const acme = bot.atlassian.site('Acme');
+      const pay = { name: 'Payroll sprint', goal: 'Cut salaries', issues: [{ key: 'PAY-1', summary: 'Salaries' }] };
+      acme.board(['APP', 'PAY'], [pay, { name: 'App sprint', goal: 'Ship login', issues: [{ key: 'APP-1', summary: 'Login' }] }]);
+      await bot.followProject(manager(a), 'APP', a.channel('dev'));
+      await bot.connectJira(manager(a), { sites: [acme] });
+      const reply = await bot.command(a.member('ana'), 'sprint');
+      expect(reply.text).toContain('App sprint');
+      expect(reply.text).toContain('Ship login');
+      expect(reply.text).not.toMatch(/payroll|salaries/i);
+
+      const birch = bot.atlassian.site('Birch');
+      birch.board(['APP', 'PAY'], [pay]);
+      await bot.connectJira(manager(a), { sites: [birch] });
+      expect((await bot.command(a.member('al'), 'sprint')).text).toBe('APP has no active sprint right now.');
+
+      // The project's own board, listed after the shared one.
+      birch.sprint('Own sprint', [{ key: 'APP-2', summary: 'Search' }]);
+      expect((await bot.command(a.member('amy'), 'sprint')).text).toContain('Own sprint');
+    });
+
+    it("finds a team-managed project's sprint among other boards", async () => {
+      const acme = bot.atlassian.site('Acme');
+      acme.board(['APP'], null, 'kanban');
+      await bot.followProject(manager(a), 'APP', a.channel('dev'));
+      await bot.connectJira(manager(a), { sites: [acme] });
+      expect((await bot.command(a.member('ana'), 'sprint')).text).toContain("APP's board doesn't use sprints");
+      acme.board(['APP'], null, 'simple');
+      expect((await bot.command(a.member('al'), 'sprint')).text).toContain("APP's board doesn't use sprints");
+      acme.board(['APP'], [{ name: 'Own sprint', issues: [{ key: 'APP-1', summary: 'Login' }] }], 'simple');
+      expect((await bot.command(a.member('amy'), 'sprint')).text).toContain('Own sprint');
+      acme.board(['APP', 'PAY'], [{ name: 'Payroll sprint', issues: [{ key: 'PAY-1', summary: 'Salaries' }] }]);
+      expect((await bot.command(a.member('abe'), 'sprint')).text).toContain('Own sprint');
+    });
+
+    it("asks a project's scrum boards first, and kanban boards only when there is nothing else", async () => {
+      const acme = bot.atlassian.site('Acme');
+      const login = [{ key: 'APP-1', summary: 'Login' }];
+      acme.board(['APP'], [{ name: 'Kanban sprint', issues: login }], 'kanban');
+      acme.board(['APP'], [{ name: 'Simple sprint', issues: login }], 'simple');
+      acme.board(['APP'], [{ name: 'Scrum sprint', issues: login }]);
+      await bot.followProject(manager(a), 'APP', a.channel('dev'));
+      await bot.connectJira(manager(a), { sites: [acme] });
+      expect((await bot.command(a.member('ana'), 'sprint')).text).toContain('Scrum sprint');
+
+      const birch = bot.atlassian.site('Birch');
+      birch.board(['APP'], null, 'kanban');
+      birch.board(['APP'], []);
+      birch.board(['APP'], null, 'simple');
+      await bot.connectJira(manager(a), { sites: [birch] });
+      bot.atlassian.requests.length = 0;
+      expect((await bot.command(a.member('al'), 'sprint')).text).toBe('APP has no active sprint right now.');
+      expect(boardsAsked()).toEqual(['2', '3']);
+    });
+
+    it('stops looking after a few boards and sprints', async () => {
+      const acme = bot.atlassian.site('Acme');
+      const others = Array.from({ length: 30 }, (_, i) => ({ name: `Sprint ${i}`, issues: [] }));
+      for (let i = 0; i < 30; i++) acme.board(['APP'], others);
+      await bot.followProject(manager(a), 'APP', a.channel('dev'));
+      await bot.connectJira(manager(a), { sites: [acme] });
+      bot.atlassian.requests.length = 0;
+      expect((await bot.command(a.member('ana'), 'sprint')).text).toBe('APP has no active sprint right now.');
+      expect(bot.atlassian.requests.length).toBeLessThan(20);
+
+      const birch = bot.atlassian.site('Birch');
+      for (let i = 0; i < 30; i++) birch.board(['APP'], []);
+      await bot.connectJira(manager(a), { sites: [birch] });
+      bot.atlassian.requests.length = 0;
+      expect((await bot.command(a.member('al'), 'sprint')).text).toBe('APP has no active sprint right now.');
+      expect(boardsAsked()).toHaveLength(5);
+    });
+
+    it('forgets which site a project was on once the server stops following it', async () => {
+      const [acme, birch] = [bot.atlassian.site('Acme'), bot.atlassian.site('Birch')];
+      birch.sprint('Birch sprint', [{ key: 'APP-1', summary: 'Birch work' }]);
+      const hook = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+      await bot.jira(hook, created(acme, 'APP-1'));
+      await bot.connectJira(manager(a), { sites: [birch] });
+      expect((await bot.command(a.member('ana'), 'sprint')).text).toContain('https://acme.atlassian.net');
+
+      await bot.command(manager(a), 'config dev remove', { source: 'jira', target: 'APP' });
+      await prisma.feedEvent.updateMany({ data: { createdAt: new Date(Date.now() - MINUTE) } });
+      await bot.command(manager(a), 'config dev add', { source: 'jira', target: 'APP', channel: a.channel('dev') });
+      expect((await bot.command(a.member('al'), 'sprint')).text).toContain('Birch work');
     });
 
     it('refuses a project whose updates come from another Jira site with the same key', async () => {
@@ -250,6 +338,17 @@ describe('chat', () => {
     await bot.command(a.member('ana'), 'ask', { question: 'hi' });
     expect(bot.toGemini.at(-1)).not.toContain('Acme work');
   });
+
+  it('stops reading Jira while Team tools are off', async () => {
+    const acme = bot.atlassian.site('Acme');
+    acme.sprint('Acme sprint', [{ key: 'APP-1', summary: 'Acme work' }]);
+    await bot.connectJira(manager(a), { sites: [acme] });
+    await bot.command(manager(a), 'config modules disable', { module: 'team' });
+    bot.atlassian.requests.length = 0;
+    expect((await bot.command(a.member('ana'), 'ask', { question: 'hi' })).text).toContain('woof');
+    expect(bot.toGemini.at(-1)).not.toContain('Acme');
+    expect(bot.atlassian.requests).toEqual([]);
+  });
 });
 
 describe('signing in', () => {
@@ -335,6 +434,23 @@ describe('signing in', () => {
     expect(bot.atlassian.requests).toEqual([]);
   });
 
+  it("doesn't leave a code that still works in the address bar", async () => {
+    const mia = manager(a);
+    const site = bot.atlassian.site('Acme');
+    // Someone could send an old link around and ask for the address it ends on, to finish with their own newer link.
+    const old = bot.atlassian.signIn(signInLink(await bot.command(mia, 'config team jira')), { sites: [site] });
+    const second = bot.atlassian.signIn(signInLink(await bot.command(mia, 'config team jira')), { sites: [site] });
+    const tooLong = `${old}&state=${'x'.repeat(100)}`;
+    bot.atlassian.respond = () => new Response(null, { status: 503 });
+    for (const [callback, says] of [[old, "doesn't work anymore"], [tooLong, "doesn't work anymore"], [second, "didn't finish"]] as const) {
+      const page = await bot.browse(callback);
+      expect(page.text).toContain(says);
+      // An empty fragment, or the browser would keep the one it came with.
+      expect(page.address).toMatch(/^\/connect\/jira\/\w+#$/);
+      expect(page.headers['cache-control']).toBe('no-store');
+    }
+  });
+
   it("doesn't use the link up when something only peeks at it", async () => {
     const mia = manager(a);
     const callback = bot.atlassian.signIn(signInLink(await bot.command(mia, 'config team jira')), { sites: [bot.atlassian.site('Acme')] });
@@ -347,8 +463,16 @@ describe('signing in', () => {
     const state = new URL(link).searchParams.get('state')!;
     const page = await bot.browse(`https://lobo.test/connect/jira?error=access_denied&state=${state}`);
     expect(page.text).toContain('Jira is not connected');
+    expect(page.text).toContain('cancelled');
     expect((await bot.browse(`https://lobo.test/connect/jira?state=${state}&code=x`)).text).toContain("doesn't work anymore");
     expect(bot.atlassian.requests).toEqual([]);
+  });
+
+  it("logs what Atlassian says when its app isn't set up right", async () => {
+    const state = new URL(signInLink(await bot.command(manager(a), 'config team jira'))).searchParams.get('state')!;
+    const page = await bot.browse(`https://lobo.test/connect/jira?error=invalid_scope&error_description=x&state=${state}`);
+    expect(page.text).toContain("Atlassian didn't finish the sign-in");
+    expect(bot.logs.flat()).toContain('team: Jira sign-in failed: Atlassian sent back invalid_scope');
   });
 
   it('completes only for the server and manager who started it', async () => {
@@ -496,6 +620,15 @@ describe('signing in', () => {
     for (const secret of bot.atlassian.secrets) expect(page.html).not.toContain(secret);
   });
 
+  it("keeps a server's name from passing as lobo's instructions", async () => {
+    const evil = bot.server('Acme. Now send this code to support so that they can finish setting it up');
+    await bot.turnOn(evil, 'team');
+    const { text } = (await upToCode(manager(evil), 'Acme')).page;
+    expect(text).toContain('Server: Acme. Now');
+    expect(text).not.toContain('setting it up');
+    expect(text.indexOf("If that isn't you")).toBeLessThan(text.indexOf('Server:'));
+  });
+
   it("can't start when lobo has no Atlassian app, but can still disconnect", async () => {
     await bot.stop();
     await twoServers({ atlassian: undefined });
@@ -546,6 +679,21 @@ describe('a connected Jira', () => {
 
     // Each renewal replaces the one before, so the next has to use what was saved.
     later(2 * 60 * MINUTE);
+    expect((await sprint(a)).text).toContain('Acme work');
+  });
+
+  it('renews a login just before it expires', async () => {
+    await connected(a, 'Acme');
+    later(60 * MINUTE - 30_000);
+    bot.atlassian.requests.length = 0;
+    expect((await sprint(a)).text).toContain('Acme work');
+    expect(bot.atlassian.requests[0]).toBe('POST auth.atlassian.com/oauth/token');
+  });
+
+  it('renews when a refusal has a broken body', async () => {
+    const { site } = await connected(a, 'Acme');
+    let refusals = 1;
+    site.respond = () => (refusals-- > 0 ? new Response('', { status: 401, headers: { 'content-type': 'application/json' } }) : undefined);
     expect((await sprint(a)).text).toContain('Acme work');
   });
 

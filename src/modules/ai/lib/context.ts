@@ -1,6 +1,8 @@
 import type { Env } from '../../../env.js';
+import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { log } from '../../../core/log.js';
 import { prisma } from '../../../db.js';
+import team from '../../team/index.js';
 import { upcomingWithin } from '../../team/lib/deadlines.js';
 import { followedSprint } from '../../team/lib/followedSprint.js';
 import { connectedJira } from '../../team/lib/jiraConnection.js';
@@ -52,7 +54,8 @@ export async function projectSnapshot(guildId: string, env: Env, now = new Date(
 
   if (keys.jira.length === 1) {
     try {
-      const jira = await connectedJira(env, guildId);
+      // Managers turn Team tools off to stop using their Jira login, so chat can't keep using it.
+      const jira = (await isModuleEnabled(guildId, team)) ? await connectedJira(env, guildId) : null;
       const sprint = jira && (await followedSprint(jira, guildId, keys.jira[0]!));
       if (sprint) {
         const open = sprint.issues

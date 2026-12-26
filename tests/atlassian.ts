@@ -15,10 +15,18 @@ export interface FakeIssue {
   category?: 'new' | 'indeterminate' | 'done';
 }
 
+interface FakeSprint {
+  name: string;
+  goal?: string;
+  issues: FakeIssue[];
+}
+
 interface Board {
   id: number;
   projects: string[];
-  sprint: { id: number; name: string; issues: FakeIssue[] };
+  /** Jira calls the boards of team-managed projects "simple". They can have sprints or not. */
+  type: 'scrum' | 'simple' | 'kanban';
+  sprints: (FakeSprint & { id: number })[] | null;
 }
 
 export class FakeJiraSite {
@@ -35,8 +43,13 @@ export class FakeJiraSite {
 
   /** A board with an active sprint. It shows issues from every project in `projects`. */
   sprint(name: string, issues: FakeIssue[], projects = ['APP']): void {
+    this.board(projects, [{ name, issues }]);
+  }
+
+  /** A board with its active sprints in this order, or null for one that doesn't use sprints. */
+  board(projects: string[], sprints: FakeSprint[] | null, type: Board['type'] = 'scrum'): void {
     const id = this.boards.length + 1;
-    this.boards.push({ id, projects, sprint: { id: id + 100, name, issues } });
+    this.boards.push({ id, projects, type, sprints: sprints?.map((s, i) => ({ ...s, id: id * 100 + i })) ?? null });
   }
 
   answer(url: URL): Response {
@@ -50,14 +63,17 @@ export class FakeJiraSite {
     if (path === '/rest/agile/1.0/board') {
       const boards = this.boards.filter((b) => b.projects.includes(query.get('projectKeyOrId') ?? ''));
       if (boards.length === 0) return Response.json({ errorMessages: ['No project could be found'] }, { status: 400 });
-      return Response.json({ values: boards.map(({ id }) => ({ id, type: 'scrum' })) });
+      return Response.json({ values: boards.map(({ id, type }) => ({ id, type })) });
     }
     const [, board] = /^\/rest\/agile\/1\.0\/board\/(\d+)\/sprint$/.exec(path) ?? [];
-    if (board) return Response.json({ values: this.boards.filter((b) => b.id === Number(board)).map((b) => b.sprint) });
+    if (board) {
+      const values = this.boards.find((b) => b.id === Number(board))?.sprints;
+      return values ? Response.json({ values }) : Response.json({ errorMessages: ['The board does not support sprints'] }, { status: 400 });
+    }
     const [, sprint] = /^\/rest\/software\/1\.0\/sprint\/(\d+)\/issue$/.exec(path) ?? [];
     if (sprint) {
       const [, only] = /^project = "(\w+)"$/.exec(query.get('jql') ?? '') ?? [];
-      const issues = this.boards.find((b) => b.sprint.id === Number(sprint))?.sprint.issues ?? [];
+      const issues = this.boards.flatMap((b) => b.sprints ?? []).find((s) => s.id === Number(sprint))?.issues ?? [];
       return Response.json({ issues: issues.filter((i) => !only || i.key.startsWith(`${only}-`)).map(asJiraIssue), isLast: true });
     }
     return new Response(null, { status: 404 });

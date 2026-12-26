@@ -14,9 +14,6 @@ const SCOPES = [
 
 const TIMEOUT_MS = 10_000;
 
-/** Errors can also be a web page, or nothing at all. */
-const JSON_TYPE = /\bjson\b/;
-
 /** What Atlassian calls a login it won't renew: it was revoked, went unused for 90 days, or was already replaced. */
 const REJECTED = ['invalid_grant', 'unauthorized_client'];
 
@@ -45,7 +42,8 @@ export class AtlassianDown extends Error {}
 export async function atlassianRequest(url: string, init: RequestInit = {}): Promise<{ status: number; body: unknown }> {
   try {
     const res = await fetch(url, { ...init, signal: AbortSignal.timeout(TIMEOUT_MS) });
-    return { status: res.status, body: res.ok || JSON_TYPE.test(res.headers.get('content-type') ?? '') ? await res.json() : null };
+    // Errors can also be a web page, or nothing at all.
+    return { status: res.status, body: res.ok ? await res.json() : await res.json().catch(() => null) };
   } catch (error) {
     throw new AtlassianDown(`Atlassian didn't answer (${(error as Error).name})`);
   }

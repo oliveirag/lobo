@@ -6,8 +6,10 @@ import { feedKeys } from './stats.js';
 
 /** The site a project's latest update came from, like "https://acme.atlassian.net". Null before the first one. */
 async function updatesFrom(guildId: string, key: string): Promise<string | null> {
+  const feed = await prisma.devFeed.findUnique({ where: { guildId_source_key: { guildId, source: 'jira', key } } });
   const latest = await prisma.feedEvent.findFirst({
-    where: { guildId, source: 'jira', key, url: { not: null } },
+    // Updates stay saved after a server stops following a project, which can move to another site before they add it again.
+    where: { guildId, source: 'jira', key, url: { not: null }, createdAt: { gte: feed?.createdAt } },
     orderBy: { id: 'desc' },
     select: { url: true },
   });
