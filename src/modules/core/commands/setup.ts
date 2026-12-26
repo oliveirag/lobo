@@ -23,7 +23,7 @@ async function answerClick(interaction: MessageComponentInteraction, visit: Visi
   }
   if (interaction.isButton() && id.startsWith(OPEN_PREFIX)) return featureScreen(visit, id.slice(OPEN_PREFIX.length));
   if (interaction.isChannelSelectMenu() && id.startsWith(CHANNEL_PREFIX)) {
-    return chooseChannel(visit, id.slice(CHANNEL_PREFIX.length), interaction.values[0]!);
+    return chooseChannel(visit, id.slice(CHANNEL_PREFIX.length).split(':', 1)[0]!, interaction.values[0]!);
   }
   return mainScreen(visit);
 }

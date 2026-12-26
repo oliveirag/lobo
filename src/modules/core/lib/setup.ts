@@ -1,3 +1,4 @@
+import { randomUUID } from 'node:crypto';
 import {
   ActionRowBuilder,
   ButtonBuilder,
@@ -19,7 +20,7 @@ import type { Env } from '../../../env.js';
 
 export const HOME_ID = 'setup:home';
 export const FEATURES_ID = 'setup:features';
-/** Each followed by the module's name. */
+/** Each followed by the module's name, and the second also by a part that changes. */
 export const OPEN_PREFIX = 'setup:open:';
 export const CHANNEL_PREFIX = 'setup:channel:';
 
@@ -111,7 +112,8 @@ export async function mainScreen({ registry, guild }: Visit, note?: string): Pro
     .map((m) => new ButtonBuilder().setCustomId(`${OPEN_PREFIX}${m.meta.name}`).setLabel(titleOf(m)).setStyle(ButtonStyle.Secondary));
   return {
     embeds: [info(lines.join('\n'), 'Set up lobo')],
-    components: [row(menu), ...(buttons.length > 0 ? [row(...buttons)] : [])],
+    // Empty only when lobo's host left every feature out, and Discord refuses an empty menu.
+    components: [...(all.length > 0 ? [row(menu)] : []), ...(buttons.length > 0 ? [row(...buttons)] : [])],
   };
 }
 
@@ -140,7 +142,8 @@ export async function featureScreen(visit: Visit, name: string, note?: string): 
     const { text, ids } = await channelStatus(channel, guild);
     lines.push(text);
     const menu = new ChannelSelectMenuBuilder()
-      .setCustomId(`${CHANNEL_PREFIX}${name}`)
+      // Discord may not send the same pick from the same menu twice, like after fixing a permission.
+      .setCustomId(`${CHANNEL_PREFIX}${name}:${randomUUID()}`)
       .setPlaceholder('Pick a channel')
       .setChannelTypes(channel.types);
     if (ids.length === 1) menu.setDefaultChannels(ids);

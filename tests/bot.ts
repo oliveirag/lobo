@@ -69,11 +69,8 @@ type Options = Record<string, OptionValue>;
 export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
   await resetDb();
   const atlassian = new FakeAtlassian();
-  return new TestBot(
-    buildRegistry(await loadModules(MODULES, null)),
-    testEnv({ ownerIds: [], encryptionKey: ENCRYPTION_KEY, publicUrl: PUBLIC_URL, atlassian: atlassian.app, ...overrides }),
-    atlassian,
-  );
+  const env = testEnv({ ownerIds: [], encryptionKey: ENCRYPTION_KEY, publicUrl: PUBLIC_URL, atlassian: atlassian.app, ...overrides });
+  return new TestBot(buildRegistry(await loadModules(MODULES, env.enabledModules)), env, atlassian);
 }
 
 export class TestBot {
@@ -167,12 +164,12 @@ export class TestBot {
   }
 
   /** Stops lobo and starts him again, with the same servers, messages and database. Connects right away. */
-  async restart(whileOffline: () => void = () => {}): Promise<TestBot> {
+  async restart(whileOffline: () => void = () => {}, changes: Partial<Env> = {}): Promise<TestBot> {
     await this.stop();
     this.client.removeAllListeners();
     forgetMemory();
     whileOffline();
-    const next = new TestBot(this.registry, this.env, this.atlassian, this.client);
+    const next = new TestBot(this.registry, { ...this.env, ...changes }, this.atlassian, this.client);
     await next.connected();
     return next;
   }

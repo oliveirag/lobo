@@ -1,7 +1,7 @@
 import { ChannelType } from 'discord.js';
 import { setupSection } from '../../core/define.js';
 import { POST_PERMISSIONS } from '../../core/post.js';
-import { LOG_KINDS, getRoutes, setRoute } from './lib/routes.js';
+import { LOG_KINDS, getRoutes, setRoutes } from './lib/routes.js';
 
 export default setupSection({
   about: 'Message edits and deletes, joins and leaves, role changes, voice, and moderation cases.',
@@ -13,7 +13,7 @@ export default setupSection({
     /** Moves the kinds that are on, or turns on every kind when none is. */
     async choose(_client, guildId, channelId) {
       const on = [...(await getRoutes(guildId)).keys()];
-      for (const kind of on.length > 0 ? on : LOG_KINDS) await setRoute(guildId, kind, channelId);
+      await setRoutes(guildId, on.length > 0 ? on : LOG_KINDS, channelId);
     },
   },
   async more({ guildId }) {

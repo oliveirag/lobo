@@ -10,6 +10,8 @@ import { log } from './log.js';
 
 /** What lobo needs in a channel to post there. */
 export const POST_PERMISSIONS: PermissionsString[] = ['ViewChannel', 'SendMessages', 'EmbedLinks'];
+/** The same, where he also updates his posts later. `editIn` looks them up first. */
+export const EDIT_PERMISSIONS: PermissionsString[] = [...POST_PERMISSIONS, 'ReadMessageHistory'];
 
 // Errors that retrying won't fix: the channel or message is gone, or the bot lost access.
 const PERMANENT = new Set<unknown>([

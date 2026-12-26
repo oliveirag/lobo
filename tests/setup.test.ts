@@ -1,5 +1,6 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { prisma } from '../src/db.js';
 import { buttonIn, startBot, type TestBot } from './bot.js';
 import type { FakeMember, FakeMessage, FakeServer } from './discord.js';
 
@@ -262,6 +263,42 @@ describe('/setup', () => {
       }
     });
 
+    it('turns on every kind of log or none', async () => {
+      const panel = await openFeature(mia, await open(mia), 'Logs');
+      await prisma.$executeRawUnsafe(
+        "CREATE TRIGGER broken BEFORE INSERT ON LogRoute WHEN NEW.kind = 'roles' BEGIN SELECT RAISE(ABORT, 'broken'); END",
+      );
+      try {
+        await bot.pick(mia, panel.channelMenu!, a.channel('mod-log'));
+      } finally {
+        await prisma.$executeRawUnsafe('DROP TRIGGER broken');
+      }
+      expect(bot.errors.splice(0)).toHaveLength(1);
+      expect((await open(mia)).text).toContain('Logs need a channel');
+      await bot.pick(mia, panel.channelMenu!, a.channel('mod-log'));
+      expect(panel.text).not.toContain('Off:');
+    });
+
+    it('needs to read old messages where it updates its own', async () => {
+      const panel = await open(mia);
+      await toggle(mia, panel, 'Team tools');
+      a.channel('quiet').denied = PermissionFlagsBits.ReadMessageHistory;
+      for (const name of ['Team tools', 'Suggestions']) {
+        const screen = await openFeature(mia, await open(mia), name);
+        await bot.pick(mia, screen.channelMenu!, a.channel('quiet'));
+        expect(screen.text).toContain("I'm missing Read Message History there.");
+      }
+      expect(a.channel('quiet').sent).toEqual([]);
+    });
+
+    it('sends a new menu each time, so the same channel can be picked again', async () => {
+      const panel = await openFeature(mia, await open(mia), 'Logs');
+      const first = panel.channelMenu!;
+      a.channel('staff').denied = PermissionFlagsBits.SendMessages;
+      await bot.pick(mia, first, a.channel('staff'));
+      expect(panel.channelMenu!.customId).not.toBe(first.customId);
+    });
+
     it('goes back when the feature was turned off meanwhile', async () => {
       const panel = await open(mia);
       const old = await openFeature(mia, await open(mia), 'Logs');
@@ -327,6 +364,15 @@ describe('/setup', () => {
       expect((await openBoth(manager(b))).team).not.toContain('Acme');
     });
 
+    it("doesn't call Jira signed in when lobo can't use the sign-in anymore", async () => {
+      await bot.turnOn(a, 'team');
+      await bot.connectJira(mia, { sites: [bot.atlassian.site('Acme')] });
+      bot = await bot.restart(undefined, { atlassian: undefined });
+      const { team } = await openBoth(mia);
+      expect(team).not.toContain('signed in');
+      expect(team).toContain("isn't available right now");
+    });
+
     it("says when lobo's host hasn't set up connecting", async () => {
       await bot.stop();
       bot = await startBot({ encryptionKey: undefined, atlassian: undefined });
@@ -373,6 +419,14 @@ describe('/setup', () => {
     expect(on(panel)).toEqual([]);
     await bot.choose(mia, panel.menu!, 'fun');
     expect(on(panel)).toEqual(['Fun']);
+  });
+
+  it('works when the host left out every feature', async () => {
+    await bot.stop();
+    bot = await startBot({ enabledModules: ['core'] });
+    const panel = await open(manager(bot.server('Alpha')));
+    expect(panel.text).toContain('Set up lobo');
+    expect(panel.menu).toBeNull();
   });
 });
 

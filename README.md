@@ -17,8 +17,9 @@ him to.
 
 - To talk: View Channels, Send Messages, Send Messages in Threads, Create Public Threads, Embed Links, Read Message History, Add
   Reactions, Send Polls.
-- To moderate: Manage Messages, Manage Channels, Kick Members, Ban Members, Timeout Members, View Audit Log.
-- For roles and meetings: Manage Roles, Create Events, Manage Events.
+- To moderate: Manage Messages, Manage Channels, Manage Roles, Kick Members, Ban Members, Timeout Members, View Audit Log.
+- For roles: Manage Roles. For meetings: Create Events.
+- Only if failed workflows should ping a role that people can't mention: Mention Everyone.
 
 He also joins with fewer, but whatever needs a missing one won't work. Drag lobo's role above the roles he should give out or moderate.
 
@@ -36,8 +37,8 @@ Run `/setup`. It needs Manage Server, and only you see it. Run it again whenever
 3. Automod does nothing until you turn on a rule with `/config automod rule`, and new members get no role until you add one with
    `/config roles autorole-add`.
 
-To stop something, untick it. lobo remembers its settings for when you turn it back on. Everything else is in `/config`, and
-`/config view` shows it all.
+To stop something, untick it. lobo remembers its settings for when you turn it back on. Weekly meetings keep coming back, so cancel
+those first with `/meeting cancel`. Everything else is in `/config`, and `/config view` shows how what's on is set up.
 
 ## Develop
 
@@ -132,7 +133,7 @@ from the GitHub and Jira events above, so set those feeds up first.
 - `/deadline add title date [time]`, `/deadline list`, `/deadline done id`. Reminders go out 7, 2, and 1 day
   before, and a board in the deadlines channel keeps itself current.
 - `/meeting create title date time [length] [weekly] [location] [channel]`: posts RSVP buttons, creates a
-  Discord event (needs Manage Events), and pings everyone going or maybe 1 hour and 10 minutes before.
+  Discord event (needs Create Events), and pings everyone going or maybe 1 hour and 10 minutes before.
   Weekly meetings post next week's copy when they start. `/meeting list`, `/meeting cancel id`.
 - `/sprint [project]`: the active sprint's to do, in progress, and done, with who owns what. Only for Jira projects the
   server follows. Needs Jira connected, see below.
