@@ -146,12 +146,15 @@ export async function deleteOldServers(client: Client): Promise<void> {
 }
 
 /**
- * Reports servers that have data but that lobo has no record of: they removed him before he wrote down where he is.
- * Nothing is deleted.
+ * Finds servers that have data but that lobo has no record of, because they removed him before he wrote down where he is.
+ * From here on they count as removed just now.
  */
-export async function reportUnknownServers(client: Client): Promise<void> {
+export async function noteUnknownServers(client: Client): Promise<void> {
   const joined = (await prisma.server.findMany({ select: { guildId: true } })).map((s) => s.guildId);
   const known = new Set([...joined, ...(await removedServers())]);
-  const unknown = [...(await serversWithData())].filter((id) => !known.has(id) && !client.guilds.cache.has(id));
-  if (unknown.length > 0) log.warn(`${unknown.length} server(s) have saved data, but lobo has no record of being there: ${unknown.join(', ')}`);
+  for (const guildId of await serversWithData()) {
+    if (known.has(guildId) || client.guilds.cache.has(guildId) || !(await isGone(client, guildId))) continue;
+    log.info(`server ${guildId} removed lobo before he kept a record, so its data goes in 30 days`);
+    await noteRemoval(client, guildId);
+  }
 }

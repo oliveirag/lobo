@@ -1,7 +1,7 @@
 import type { Client } from 'discord.js';
 import { log } from '../../../core/log.js';
 import { greetNewServers } from './hello.js';
-import { deleteOldServers, noteMissedRemovals, reportUnknownServers } from './removal.js';
+import { deleteOldServers, noteMissedRemovals, noteUnknownServers } from './removal.js';
 
 type Step = { what: string; run: (client: Client) => Promise<void> };
 
@@ -13,8 +13,8 @@ const steps: Step[] = [
 
 /** Catches up on joins and removals. Each step runs even if one before it failed, and the next check tries again. */
 export async function checkServers(client: Client, atStart = false): Promise<void> {
-  const report: Step = { what: 'looking for servers without a record', run: reportUnknownServers };
-  for (const { what, run } of atStart ? [...steps, report] : steps) {
+  const unknown: Step = { what: 'looking for servers without a record', run: noteUnknownServers };
+  for (const { what, run } of atStart ? [...steps, unknown] : steps) {
     try {
       await run(client);
     } catch (error) {

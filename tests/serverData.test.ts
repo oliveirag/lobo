@@ -248,19 +248,50 @@ describe('30 days after a removal', () => {
 });
 
 describe('data of servers lobo has no record of', () => {
-  it('is reported at the start, and never deleted', async () => {
+  const old = '123456789012345678';
+  const left = async () => [
+    await prisma.feedConnection.count({ where: { guildId: old } }),
+    await prisma.jiraConnection.count({ where: { guildId: old } }),
+    await prisma.modNote.count({ where: { guildId: old } }),
+  ];
+
+  /** They removed him before he wrote down where he is. */
+  beforeEach(async () => {
     bot = await startBot();
     a = bot.server('Alpha');
-    const old = '123456789012345678';
     await prisma.modNote.create({ data: { guildId: old, userId: '1', authorId: '2', text: 'old' } });
-    await prisma.devFeed.create({ data: { guildId: old, source: 'github', key: 'o/r', channelId: '3' } });
-    await bot.connected();
-    vi.setSystemTime(Date.now() + 90 * DAY);
-    await bot.hourlyCheck();
+    await prisma.feedConnection.create({ data: { guildId: old, source: 'github', addressHash: 'h', webhook: 'w' } });
+    await prisma.jiraConnection.create({ data: { guildId: old, cloudId: 'c', siteName: 's', siteUrl: 'u', login: 'l' } });
+    await prisma.modNote.create({ data: { guildId: a.id, userId: '1', authorId: '2', text: 'here' } });
+  });
+  afterEach(async () => {
     vi.useRealTimers();
-    expect(bot.logs.filter((args) => args.join(' ').includes(old))).toHaveLength(1);
-    expect(await prisma.modNote.count({ where: { guildId: old } })).toBe(1);
     await bot.stop();
+  });
+
+  it('loses its logins at the first start, and the rest 30 days later', async () => {
+    await bot.connected();
+    expect(await left()).toEqual([0, 0, 1]);
+    vi.setSystemTime(Date.now() + 29 * DAY);
+    bot = await bot.restart();
+    expect(await left()).toEqual([0, 0, 1]);
+    vi.setSystemTime(Date.now() + 2 * DAY);
+    await bot.hourlyCheck();
+    expect(await left()).toEqual([0, 0, 0]);
+    expect(await prisma.modNote.count({ where: { guildId: a.id } })).toBe(1);
+  });
+
+  it("stays while Discord can't say whether he is there, or says he is", async () => {
+    bot.client.failLookups = apiError(500);
+    await bot.connected();
+    expect(await left()).toEqual([1, 1, 1]);
+    bot = await bot.restart(() => {
+      bot.client.failLookups = null;
+      bot.client.unlisted.set(old, a);
+    });
+    vi.setSystemTime(Date.now() + 40 * DAY);
+    await bot.hourlyCheck();
+    expect(await left()).toEqual([1, 1, 1]);
   });
 });
 
