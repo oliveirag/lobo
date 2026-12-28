@@ -1,7 +1,7 @@
 import type { FeedEvent } from '@prisma/client';
 import { EmbedBuilder } from 'discord.js';
 import { BRAND_COLOR, ERROR_COLOR, SUCCESS_COLOR } from '../../../core/embeds.js';
-import { MAX_DETAIL, MAX_TITLE, clip } from './text.js';
+import { MAX_DETAIL, MAX_TITLE, clip, plain } from './text.js';
 import type { DevEventKind } from './types.js';
 
 const LABEL: Record<DevEventKind, string> = {
@@ -28,15 +28,18 @@ const COLOR: Partial<Record<DevEventKind, number>> = {
   'pr.approved': SUCCESS_COLOR,
 };
 
-export function renderEvent(event: FeedEvent): EmbedBuilder {
+/** Without `detailIsSafe`, the details show exactly as they were saved, and links in them don't work. */
+export function renderEvent(event: FeedEvent, { detailIsSafe = false } = {}): EmbedBuilder {
   const kind = event.kind as DevEventKind;
   const label = LABEL[kind] ?? event.kind;
   const embed = new EmbedBuilder()
     .setColor(COLOR[kind] ?? BRAND_COLOR)
     .setAuthor({ name: clip(`${label} · ${event.key}`, 256) })
-    .setTitle(clip(event.title, MAX_TITLE))
     .setTimestamp(event.createdAt);
+  const title = plain(event.title, MAX_TITLE);
+  if (title) embed.setTitle(title);
   if (event.url && /^https?:\/\//.test(event.url)) embed.setURL(event.url);
-  if (event.detail) embed.setDescription(clip(event.detail, MAX_DETAIL));
+  const detail = event.detail && !detailIsSafe ? plain(event.detail, MAX_DETAIL, { lines: true }) : event.detail;
+  if (detail) embed.setDescription(detail);
   return embed;
 }

@@ -42,8 +42,10 @@ export interface NormalizedEvent {
   key: string;
   actor: string | null;
   actorName: string | null;
+  /** As written. Whatever shows it makes it safe. */
   title: string;
   url: string | null;
+  /** Discord Markdown that's ready to post, with everything from outside made plain. */
   detail: string | null;
   count: number | null;
   /** "<workflow>@<branch>" for workflow runs, so a success can tell whether the last run failed. */

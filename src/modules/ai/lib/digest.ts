@@ -1,7 +1,8 @@
 import type { EmbedBuilder } from 'discord.js';
 import { log } from '../../../core/log.js';
+import { plain } from '../../dev/lib/text.js';
 import type { Generate } from './gemini.js';
-import { DIGEST_INSTRUCTIONS, PERSONA } from './persona.js';
+import { DIGEST_INSTRUCTIONS, block } from './persona.js';
 
 const PARAGRAPH_CHARS = 600;
 
@@ -17,11 +18,11 @@ export function digestText(embed: EmbedBuilder): string {
 export async function withStatusParagraph(embed: EmbedBuilder, generate: Generate): Promise<EmbedBuilder> {
   try {
     const raw = await generate({
-      system: `${PERSONA}\n\n${DIGEST_INSTRUCTIONS}`,
-      prompt: digestText(embed),
+      system: DIGEST_INSTRUCTIONS,
+      prompt: block('server_data', { digest: digestText(embed) }),
       maxTokens: 250,
     });
-    const paragraph = raw.replace(/@(everyone|here)/g, '@\u200b$1').replace(/\s+/g, ' ').trim().slice(0, PARAGRAPH_CHARS);
+    const paragraph = plain(raw.replace(/\s+/g, ' '), PARAGRAPH_CHARS);
     if (!paragraph) return embed;
     return embed.setDescription(`*${paragraph}*\n\n${embed.data.description ?? ''}`.slice(0, 4096));
   } catch (error) {

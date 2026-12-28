@@ -8,10 +8,11 @@ export function toChatLines(messages: Iterable<HistoryMessage>, botId: string): 
   return [...messages]
     .filter((m) => m.content && (!m.author.bot || m.author.id === botId))
     .sort((a, b) => a.createdTimestamp - b.createdTimestamp)
-    .map((m) => ({
-      author: m.author.id === botId ? 'lobo (you)' : (m.member?.displayName ?? m.author.displayName ?? m.author.username),
-      content: m.content,
-    }));
+    .map((m) =>
+      m.author.id === botId
+        ? { from: 'lobo', text: m.content }
+        : { from: 'member', name: m.member?.displayName ?? m.author.displayName ?? m.author.username, text: m.content },
+    );
 }
 
 /** The last few messages before `before` (or the newest ones), oldest first. Empty if the bot can't read history. */
