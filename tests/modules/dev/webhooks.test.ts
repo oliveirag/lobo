@@ -92,7 +92,7 @@ describe('dev webhooks', () => {
     const jobs = await prisma.job.findMany();
     expect(jobs).toHaveLength(1);
     expect(jobs[0]).toMatchObject({ type: 'dev.notify', guildId: 'g1' });
-    expect(JSON.parse(jobs[0]!.payload)).toEqual({ feedEventId: event!.id, channelId: 'c1' });
+    expect(JSON.parse(jobs[0]!.payload)).toEqual({ feedEventId: event!.id, channelId: 'c1', detailIsSafe: true });
   });
 
   it('stores events but posts nothing while the server has feeds off', async () => {

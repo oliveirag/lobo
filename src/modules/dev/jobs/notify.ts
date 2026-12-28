@@ -8,7 +8,7 @@ import { NOTIFY_JOB } from '../lib/ingest.js';
 import { renderEvent } from '../lib/render.js';
 import { getFailureRole } from '../lib/settings.js';
 
-const payloadSchema = z.object({ feedEventId: z.number().int(), channelId: z.string() });
+const payloadSchema = z.object({ feedEventId: z.number().int(), channelId: z.string(), detailIsSafe: z.boolean().optional() });
 
 const GONE = new Set<unknown>([RESTJSONErrorCodes.UnknownChannel]);
 const FORBIDDEN = new Set<unknown>([RESTJSONErrorCodes.MissingAccess, RESTJSONErrorCodes.MissingPermissions]);
@@ -36,7 +36,7 @@ async function handled(error: unknown, channelId: string): Promise<boolean> {
 export default job({
   type: NOTIFY_JOB,
   async run(payload, { client, guildId }) {
-    const { feedEventId, channelId } = payloadSchema.parse(payload);
+    const { feedEventId, channelId, detailIsSafe } = payloadSchema.parse(payload);
     if (!guildId) return;
     const event = await prisma.feedEvent.findFirst({ where: { id: feedEventId, guildId } });
     if (!event) return;
@@ -62,7 +62,7 @@ export default job({
     const ping = roleId ? { content: `<@&${roleId}>`, allowedMentions: { roles: [roleId] } } : {};
 
     try {
-      await channel.send({ embeds: [renderEvent(event)], ...ping });
+      await channel.send({ embeds: [renderEvent(event, { detailIsSafe })], ...ping });
     } catch (error) {
       if (await handled(error, channelId)) return;
       throw error;

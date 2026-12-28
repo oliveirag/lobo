@@ -1,9 +1,9 @@
 import { Cooldowns } from '../../../core/cooldowns.js';
 import { log } from '../../../core/log.js';
 import type { Env } from '../../../env.js';
-import { buildPrompt, projectSnapshot, type ChatLine } from './context.js';
+import { buildPrompt, projectSnapshot, type ChatLine, type Snapshot } from './context.js';
 import { GeminiError, type Generate } from './gemini.js';
-import { systemPrompt } from './persona.js';
+import { CHAT_INSTRUCTIONS } from './persona.js';
 import { getAiConfig } from './settings.js';
 
 const DISCORD_LIMIT = 2000;
@@ -38,15 +38,15 @@ export interface AnswerInput {
 }
 
 export async function answer(input: AnswerInput): Promise<string> {
-  let context: string | null = null;
+  let snapshot: Snapshot = {};
   try {
-    context = await projectSnapshot(input.guildId, input.env);
+    snapshot = await projectSnapshot(input.guildId, input.env);
   } catch (error) {
     log.warn('ai: project snapshot failed', error);
   }
   const text = await input.generate({
-    system: systemPrompt(context),
-    prompt: buildPrompt(input.history, input.asker, input.question),
+    system: CHAT_INSTRUCTIONS,
+    prompt: buildPrompt(snapshot, input.history, input.asker, input.question),
   });
   return forDiscord(text);
 }

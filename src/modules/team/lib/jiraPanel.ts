@@ -7,11 +7,10 @@ import {
   StringSelectMenuBuilder,
   TextInputBuilder,
   TextInputStyle,
-  escapeMarkdown,
   type EmbedBuilder,
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
-import { clip } from '../../dev/lib/text.js';
+import { clip, plain } from '../../dev/lib/text.js';
 import type { Site } from './atlassian.js';
 
 export const JIRA_PREFIX = 'jira:';
@@ -22,7 +21,7 @@ export const DISCONNECT_ID = `${JIRA_PREFIX}disconnect`;
 /** Discord's limit for a menu. */
 const MAX_SITES = 25;
 
-export const siteLabel = ({ name, url }: Pick<Site, 'name' | 'url'>): string => `**${escapeMarkdown(clip(name, 100))}** (${url})`;
+export const siteLabel = ({ name, url }: Pick<Site, 'name' | 'url'>): string => `**${plain(name, 200)}** (${url})`;
 
 export interface Panel {
   /** What is connected now, in a sentence. */

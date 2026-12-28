@@ -307,12 +307,12 @@ describe('chat', () => {
 
     await bot.command(a.member('ana'), 'ask', ask);
     expect(bot.toGemini.at(-1)).toContain('1/2 done (50%)');
-    expect(bot.toGemini.at(-1)).toContain('APP-1 Acme work [indeterminate] unassigned');
+    expect(bot.toGemini.at(-1)).toContain('Acme work');
     expect(bot.toGemini.at(-1)).not.toContain('Finished');
     expect(bot.toGemini.at(-1)).not.toContain('Salaries');
     // Beta follows the same project, but has no Jira of its own yet.
     await bot.command(b.member('ben'), 'ask', ask);
-    expect(bot.toGemini.at(-1)).not.toContain('sprint \\"');
+    expect(bot.toGemini.at(-1)).not.toContain('done (');
     expect(bot.toGemini.at(-1)).not.toContain('Acme');
 
     await bot.connectJira(manager(b), { sites: [birch] });

@@ -13,6 +13,10 @@ export interface FakeIssue {
   key: string;
   summary: string;
   category?: 'new' | 'indeterminate' | 'done';
+  /** The status's own name. Its category when left out. */
+  status?: string;
+  /** Who it's assigned to, by name. */
+  assignee?: string;
 }
 
 interface FakeSprint {
@@ -37,7 +41,7 @@ export class FakeJiraSite {
   respond: ((url: URL) => Response | undefined) | null = null;
   private readonly boards: Board[] = [];
 
-  constructor(readonly name: string) {
+  constructor(public name: string) {
     this.url = `https://${name.toLowerCase()}.atlassian.net`;
   }
 
@@ -80,9 +84,13 @@ export class FakeJiraSite {
   }
 }
 
-const asJiraIssue = ({ key, summary, category = 'new' }: FakeIssue) => ({
+const asJiraIssue = ({ key, summary, category = 'new', status = category, assignee }: FakeIssue) => ({
   key,
-  fields: { summary, status: { name: category, statusCategory: { key: category } }, assignee: null },
+  fields: {
+    summary,
+    status: { name: status, statusCategory: { key: category } },
+    assignee: assignee === undefined ? null : { accountId: `id-${assignee}`, displayName: assignee },
+  },
 });
 
 /** Someone's Atlassian account, and the Jira sites their sign-in gives access to. */

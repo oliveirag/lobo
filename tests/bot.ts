@@ -83,8 +83,10 @@ export async function startBot(overrides: Partial<Env> = {}): Promise<TestBot> {
 }
 
 export class TestBot {
-  /** Everything lobo sent to Gemini, oldest first. It always answers "woof". */
+  /** Everything lobo sent to Gemini, oldest first. */
   readonly toGemini: string[] = [];
+  /** What Gemini answers. */
+  geminiSays = 'woof';
   /** Errors lobo logged. Empty it in a test that expects some. */
   readonly errors: unknown[][] = [];
   /** Everything lobo logged, errors included. */
@@ -137,7 +139,7 @@ export class TestBot {
     if (answer) return answer;
     if (url.origin === GEMINI && this.env.gemini) {
       this.toGemini.push(String(init?.body));
-      return Response.json({ candidates: [{ content: { parts: [{ text: 'woof' }] } }] });
+      return Response.json({ candidates: [{ content: { parts: [{ text: this.geminiSays }] } }] });
     }
     // Recorded as well as thrown, because some features catch a failed request.
     const error = new Error(`Unexpected request to ${url.origin}${url.pathname}`);

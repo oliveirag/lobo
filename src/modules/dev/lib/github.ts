@@ -1,4 +1,5 @@
 import { z } from 'zod';
+import { plain, plainPart } from './text.js';
 import type { DevEventKind, NormalizedEvent } from './types.js';
 
 const user = z.object({ login: z.string() });
@@ -81,23 +82,34 @@ const pushEvent = z.object({
     .default([]),
 });
 
+// Together these always fit in a post's details, so nothing gets cut in the middle of a link.
 const PUSH_COMMITS_SHOWN = 5;
+const MAX_SUBJECT = 300;
+const MAX_QUOTE = 3_000;
 /** The most commits GitHub puts in one push. */
 const MAX_PUSH_COMMITS = 2_048;
 
 type PushCommit = z.infer<typeof pushEvent>['commits'][number];
 
+const COMMIT_ID = /^[0-9a-f]{7,64}$/i;
+/** An address that can't end the link it's put in. */
+const LINKABLE = /^https?:\/\/[\w.:/-]{1,300}$/;
+
+const firstLine = (text: string | null | undefined, max: number): string => plain(text?.split('\n')[0] ?? '', max);
+
+/** A commit's short number, linked when it has a good address, then its message. Leaves out what's missing. */
+function commitText(id: string | null | undefined, url: string | null | undefined, message: string | undefined): string {
+  const short = id && COMMIT_ID.test(id) ? `\`${id.slice(0, 7)}\`` : '';
+  const sha = short && url && LINKABLE.test(url) ? `[${short}](${url})` : short;
+  return [sha, firstLine(message, MAX_SUBJECT)].filter(Boolean).join(' ');
+}
+
 /** One linked line per commit (newest last, capped), then who pushed. */
 function pushDetail(commits: PushCommit[], pusher: string): string {
-  const lines = commits.slice(0, PUSH_COMMITS_SHOWN).map((c) => {
-    const short = c.id ? `\`${c.id.slice(0, 7)}\`` : '';
-    const sha = short && c.url ? `[${short}](${c.url})` : short;
-    const subject = c.message?.split('\n')[0]?.trim() ?? '';
-    return [sha, subject].filter(Boolean).join(' ');
-  });
+  const lines = commits.slice(0, PUSH_COMMITS_SHOWN).map((c) => commitText(c.id, c.url, c.message));
   const hidden = commits.length - PUSH_COMMITS_SHOWN;
   if (hidden > 0) lines.push(`…and ${hidden} more`);
-  lines.push(`**By** ${pusher} · pull to update`);
+  lines.push(`**By** ${plainPart(pusher)} · pull to update`);
   return lines.join('\n');
 }
 
@@ -112,14 +124,10 @@ function failureDetail(
   actor: string | null,
 ): string | null {
   const lines: string[] = [];
-  if (branch) lines.push(`**Branch** ${branch}`);
-  if (sha) {
-    const short = `\`${sha.slice(0, 7)}\``;
-    const commit = repoUrl ? `[${short}](${repoUrl}/commit/${sha})` : short;
-    const subject = message?.split('\n')[0]?.trim();
-    lines.push(`**Commit** ${commit}${subject ? ` ${subject}` : ''}`);
-  }
-  if (actor) lines.push(`**By** ${actor}`);
+  if (branch) lines.push(`**Branch** ${plainPart(branch)}`);
+  const commit = sha ? commitText(sha, repoUrl && `${repoUrl}/commit/${sha}`, message) : '';
+  if (commit) lines.push(`**Commit** ${commit}`);
+  if (actor) lines.push(`**By** ${plainPart(actor)}`);
   return lines.length > 0 ? lines.join('\n') : null;
 }
 
@@ -151,17 +159,18 @@ export function normalizeGithub(name: string, payload: unknown): NormalizedEvent
       const { action, repository: repo, pull_request: pr } = parsed.data;
       const base = { title: `#${pr.number} ${pr.title}`, url: pr.html_url };
       if ((action === 'opened' && !pr.draft) || action === 'ready_for_review') {
-        return [event('pr.opened', repo.full_name, pr.user.login, { ...base, detail: `${pr.user.login} wants to merge into ${pr.base.ref}` })];
+        return [event('pr.opened', repo.full_name, pr.user.login, { ...base, detail: `${plainPart(pr.user.login)} wants to merge into ${plainPart(pr.base.ref)}` })];
       }
       if (action === 'closed' && pr.merged) {
-        const by = pr.merged_by ? ` by ${pr.merged_by.login}` : '';
-        return [event('pr.merged', repo.full_name, pr.user.login, { ...base, detail: `Merged into ${pr.base.ref}${by}` })];
+        const by = pr.merged_by ? ` by ${plainPart(pr.merged_by.login)}` : '';
+        return [event('pr.merged', repo.full_name, pr.user.login, { ...base, detail: `Merged into ${plainPart(pr.base.ref)}${by}` })];
       }
       if (action === 'review_requested') {
-        const reviewer = parsed.data.requested_reviewer?.login ?? (parsed.data.requested_team ? `team ${parsed.data.requested_team.name}` : null);
-        if (!reviewer) return [];
+        const { requested_reviewer: person, requested_team: team } = parsed.data;
+        if (!person && !team) return [];
+        const reviewer = person ? plainPart(person.login) : `team ${plainPart(team!.name)}`;
         const asker = parsed.data.sender?.login ?? pr.user.login;
-        return [event('pr.review_requested', repo.full_name, asker, { ...base, detail: `${asker} asked ${reviewer} for a review` })];
+        return [event('pr.review_requested', repo.full_name, asker, { ...base, detail: `${plainPart(asker)} asked ${reviewer} for a review` })];
       }
       return [];
     }
@@ -170,14 +179,14 @@ export function normalizeGithub(name: string, payload: unknown): NormalizedEvent
       if (!parsed.success || parsed.data.action !== 'submitted') return [];
       const { repository: repo, pull_request: pr, review } = parsed.data;
       const reviewer = review.user.login;
-      const quote = review.body?.split('\n')[0]?.trim();
+      const quote = firstLine(review.body, MAX_QUOTE);
       const withQuote = (line: string) => (quote ? `${line}\n> ${quote}` : line);
       const base = { title: `#${pr.number} ${pr.title}`, url: review.html_url };
       if (review.state === 'approved') {
-        return [event('pr.approved', repo.full_name, reviewer, { ...base, detail: withQuote(`Approved by ${reviewer}`) })];
+        return [event('pr.approved', repo.full_name, reviewer, { ...base, detail: withQuote(`Approved by ${plainPart(reviewer)}`) })];
       }
       if (review.state === 'changes_requested') {
-        return [event('pr.changes_requested', repo.full_name, reviewer, { ...base, detail: withQuote(`${reviewer} requested changes`) })];
+        return [event('pr.changes_requested', repo.full_name, reviewer, { ...base, detail: withQuote(`${plainPart(reviewer)} requested changes`) })];
       }
       return [];
     }
@@ -207,7 +216,7 @@ export function normalizeGithub(name: string, payload: unknown): NormalizedEvent
         event('release.published', repo.full_name, release.author?.login ?? null, {
           title: release.name?.trim() || release.tag_name,
           url: release.html_url,
-          detail: `${release.prerelease ? 'Pre-release' : 'Tagged'} ${release.tag_name}`,
+          detail: `${release.prerelease ? 'Pre-release' : 'Tagged'} ${plainPart(release.tag_name)}`,
         }),
       ];
     }
