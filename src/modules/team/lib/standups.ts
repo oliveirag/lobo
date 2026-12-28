@@ -240,6 +240,11 @@ export async function submitEntry(
   return (await standupWithEntries(standupId))!;
 }
 
+/** Closes a standup without a summary, once it's too late for one. */
+export async function closeQuietly(standupId: number, now = new Date()): Promise<void> {
+  await prisma.sdStandup.updateMany({ where: { id: standupId, closedAt: null }, data: { closedAt: now } });
+}
+
 /** Posts the summary and retires the button. Returns false when it was already closed or couldn't post. */
 export async function closeStandup(client: Client, standupId: number, now = new Date()): Promise<boolean> {
   const standup = await standupWithEntries(standupId);

@@ -18,10 +18,23 @@ export async function scheduleJob(
   return row.id;
 }
 
+// Kept in the type, so what came due while lobo was out of a server is still known after a crash.
+const MISSED = 'missed:';
+
+/** Marks what came due while lobo was out of this server. See `missed` on JobHandler for what happens to it. */
+export async function markMissed(guildId: string, db: Prisma.TransactionClient): Promise<void> {
+  const due = { guildId, status: { in: ['pending', 'running'] }, runAt: { lte: new Date() }, NOT: { type: { startsWith: MISSED } } };
+  for (const { type } of await db.job.groupBy({ by: ['type'], where: due })) {
+    await db.job.updateMany({ where: { ...due, type }, data: { type: `${MISSED}${type}` } });
+  }
+}
+
 export interface SchedulerOptions {
   handlers: JobHandler[];
   log: Logger;
   client: Client;
+  /** The servers lobo is in right now. Jobs of any other server wait. Without this, only jobs of servers that removed him do. */
+  serverIds?: () => Iterable<string>;
   intervalMs?: number;
   maxAttempts?: number;
   batchSize?: number;
@@ -66,17 +79,26 @@ export class Scheduler {
     if (this.ticking) return 0;
     this.ticking = true;
     try {
-      const registeredTypes = [...this.handlers.keys()];
+      const registeredTypes = [...this.handlers.keys()].flatMap((type) => [type, `${MISSED}${type}`]);
       if (registeredTypes.length === 0) return 0;
+      const removed = (await prisma.serverRemoval.findMany({ select: { guildId: true } })).map((r) => r.guildId);
+      const here = this.opts.serverIds && { in: [...this.opts.serverIds()] };
       const due = await prisma.job.findMany({
-        where: { status: 'pending', runAt: { lte: this.now() }, type: { in: registeredTypes } },
+        where: {
+          status: 'pending',
+          runAt: { lte: this.now() },
+          type: { in: registeredTypes },
+          OR: [{ guildId: null }, { guildId: { notIn: removed, ...here } }],
+        },
         orderBy: { runAt: 'asc' },
         take: this.opts.batchSize ?? 50,
       });
       let attempted = 0;
       for (const job of due) {
+        // The jobs before this one can take minutes, and the server may have removed lobo since.
+        if (job.guildId && this.opts.serverIds && ![...this.opts.serverIds()].includes(job.guildId)) continue;
         const claimed = await prisma.job.updateMany({
-          where: { id: job.id, status: 'pending' },
+          where: { id: job.id, type: job.type, status: 'pending' },
           data: { status: 'running', attempts: { increment: 1 } },
         });
         if (claimed.count === 0) continue;
@@ -90,7 +112,8 @@ export class Scheduler {
   }
 
   private async execute(id: number, type: string, payload: string, guildId: string | null, attempts: number) {
-    const handler = this.handlers.get(type);
+    const missed = type.startsWith(MISSED);
+    const handler = this.handlers.get(missed ? type.slice(MISSED.length) : type);
     if (!handler) {
       // tick() only selects jobs whose type has a registered handler, so this shouldn't happen.
       this.opts.log.error(`job ${id}: no handler for ${type}`, new Error(`No handler for job type ${type}`));
@@ -98,22 +121,28 @@ export class Scheduler {
     }
     const timeoutMs = this.opts.jobTimeoutMs ?? 60_000;
     let timer: NodeJS.Timeout | undefined;
+    const run = async (): Promise<void> => {
+      const job = { id, guildId, client: this.opts.client };
+      if (!missed || handler.missed === 'run') await handler.run(JSON.parse(payload), job);
+      else await handler.missed?.(JSON.parse(payload), job);
+    };
+    // Every update below allows for the row being gone: a removal deletes some jobs, maybe while they run.
     try {
       await Promise.race([
-        handler.run(JSON.parse(payload), { id, guildId, client: this.opts.client }),
+        run(),
         new Promise<never>((_, reject) => {
           timer = setTimeout(() => reject(new Error(`Job timed out after ${timeoutMs}ms`)), timeoutMs);
         }),
       ]);
-      await prisma.job.update({ where: { id }, data: { status: 'done' } });
+      await prisma.job.updateMany({ where: { id }, data: { status: 'done' } });
     } catch (error) {
       const lastError = error instanceof Error ? error.message : String(error);
       if (attempts >= (this.opts.maxAttempts ?? 3)) {
-        await prisma.job.update({ where: { id }, data: { status: 'failed', lastError } });
+        await prisma.job.updateMany({ where: { id }, data: { status: 'failed', lastError } });
         this.opts.log.error(`job ${id} (${type}) failed permanently`, error);
       } else {
         const runAt = new Date(this.now().getTime() + attempts * RETRY_STEP_MS);
-        await prisma.job.update({ where: { id }, data: { status: 'pending', lastError, runAt } });
+        await prisma.job.updateMany({ where: { id }, data: { status: 'pending', lastError, runAt } });
       }
     } finally {
       if (timer) clearTimeout(timer);

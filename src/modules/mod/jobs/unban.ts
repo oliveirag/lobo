@@ -9,6 +9,7 @@ const payloadSchema = z.object({ caseId: z.number().int() });
 
 export default job({
   type: JOB_UNBAN,
+  missed: 'run',
   async run(payload, { client }) {
     const { caseId } = payloadSchema.parse(payload);
     const ban = await prisma.modCase.findUnique({ where: { id: caseId } });

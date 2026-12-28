@@ -70,6 +70,10 @@ export async function deliverReminder(client: Client, reminderId: number): Promi
       log.info(`utils: couldn't deliver reminder ${r.id}, DMs closed`);
     }
   }
-  await prisma.reminder.deleteMany({ where: { id: r.id } });
+  await dropReminder(r.id);
   return true;
+}
+
+export async function dropReminder(id: number): Promise<void> {
+  await prisma.reminder.deleteMany({ where: { id } });
 }

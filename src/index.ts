@@ -46,7 +46,12 @@ client.on(Events.InteractionCreate, (interaction) => {
   else if (interaction.isMessageComponent()) void handleClick(interaction, deps);
 });
 
-const scheduler = new Scheduler({ handlers: registry.modules.flatMap((m) => m.jobs), log, client });
+const scheduler = new Scheduler({
+  handlers: registry.modules.flatMap((m) => m.jobs),
+  log,
+  client,
+  serverIds: () => client.guilds.cache.keys(),
+});
 client.once(Events.ClientReady, async (ready) => {
   log.info(`Ready as ${ready.user.tag}`);
   try {

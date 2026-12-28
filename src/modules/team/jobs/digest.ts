@@ -29,4 +29,10 @@ export default job({
       allowedMentions: { parse: [] },
     });
   },
+  async missed(payload, { guildId }) {
+    const { version } = payloadSchema.parse(payload);
+    if (!guildId) return;
+    const settings = await getSettings(guildId);
+    if (settings.digestVersion === version) await scheduleNextDigest(settings, new Date());
+  },
 });

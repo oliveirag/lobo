@@ -10,6 +10,7 @@ const GONE = new Set<unknown>([RESTJSONErrorCodes.UnknownMember, RESTJSONErrorCo
 
 export default job({
   type: JOB_TEMPROLE,
+  missed: 'run',
   async run(payload, { client, guildId }) {
     const { userId, roleId } = payloadSchema.parse(payload);
     if (!guildId) return;
