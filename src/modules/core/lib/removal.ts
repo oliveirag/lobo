@@ -2,7 +2,7 @@ import type { Prisma } from '@prisma/client';
 import { RESTJSONErrorCodes, type Client } from 'discord.js';
 import { forgetModuleChoices } from '../../../core/guildConfig.js';
 import { log } from '../../../core/log.js';
-import { deleteServerData, serversWithData } from '../../../core/serverData.js';
+import { deleteServerData, removedServers, serversWithData } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
 import { forgetMessages } from '../../automod/lib/check.js';
 import { forgetAutomod } from '../../automod/lib/settings.js';
@@ -79,9 +79,19 @@ async function staleServers(client: Client): Promise<string[]> {
   return [...listed.keys()].filter((id) => !current.has(id));
 }
 
+/**
+ * Makes discord.js forget a server, channels included, as it does when it hears about a removal. Otherwise it would ignore
+ * being added back, or keep checking permissions with the old roles.
+ */
+function dropServer(client: Client, guildId: string): void {
+  const channels = client.guilds.cache.get(guildId)?.channels.cache;
+  for (const id of channels?.keys() ?? []) client.channels.cache.delete(id);
+  client.guilds.cache.delete(guildId);
+}
+
 /** Finds the servers that removed lobo without him hearing about it. */
 export async function noteMissedRemovals(client: Client): Promise<void> {
-  const noted = new Set((await prisma.serverRemoval.findMany()).map((r) => r.guildId));
+  const noted = new Set(await removedServers());
   const saved = (await prisma.server.findMany({ select: { guildId: true } })).map((s) => s.guildId);
   const missing = saved.filter((id) => !noted.has(id) && !client.guilds.cache.has(id));
   const stale = await staleServers(client).catch((error) => {
@@ -90,8 +100,7 @@ export async function noteMissedRemovals(client: Client): Promise<void> {
   });
   for (const guildId of [...missing, ...stale]) {
     if (!(await isGone(client, guildId))) continue;
-    // Otherwise discord.js would ignore it when lobo is added back.
-    if (stale.includes(guildId)) client.guilds.cache.delete(guildId);
+    if (stale.includes(guildId)) dropServer(client, guildId);
     log.info(`noticed a removal from server ${guildId}`);
     await noteRemoval(client, guildId);
   }
@@ -128,8 +137,8 @@ export async function deleteOldServers(client: Client): Promise<void> {
  * Nothing is deleted.
  */
 export async function reportUnknownServers(client: Client): Promise<void> {
-  const known = new Set((await prisma.server.findMany({ select: { guildId: true } })).map((s) => s.guildId));
-  for (const { guildId } of await prisma.serverRemoval.findMany()) known.add(guildId);
+  const joined = (await prisma.server.findMany({ select: { guildId: true } })).map((s) => s.guildId);
+  const known = new Set([...joined, ...(await removedServers())]);
   const unknown = [...(await serversWithData())].filter((id) => !known.has(id) && !client.guilds.cache.has(id));
   if (unknown.length > 0) log.warn(`${unknown.length} server(s) have saved data, but lobo has no record of being there: ${unknown.join(', ')}`);
 }

@@ -2,6 +2,7 @@ import { ChannelType, PermissionFlagsBits, type Client, type Guild, type TextCha
 import { log } from '../../../core/log.js';
 import { isPermanent } from '../../../core/post.js';
 import { markMissed } from '../../../core/scheduler.js';
+import { removedServers } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
 import { disconnect } from './removal.js';
 
@@ -56,9 +57,10 @@ function noteJoins(client: Client, guilds: Iterable<Guild>, joined?: Guild): Pro
       await tx.server.createMany({ data });
       for (const { guildId, joinedAt } of data) saved.set(guildId, joinedAt);
     }
-    const removed = new Set((await tx.serverRemoval.findMany()).map((r) => r.guildId));
+    const removed = new Set(await removedServers(tx));
     const fresh: Guild[] = [];
-    for (const guild of guilds) {
+    // Copied, because discord.js changes its list whenever a server comes or goes.
+    for (const guild of [...guilds]) {
       const known = saved.get(guild.id);
       const joinedAt = joinTime(guild);
       // He's back, or never left. Even if it's noticed late, nothing gets deleted anymore.

@@ -9,6 +9,8 @@ export default event({
   name: Events.ClientReady,
   once: true,
   async run(client: Client<true>) {
+    // A removal during a longer break in the connection comes without an event, so look right after it.
+    client.on(Events.ShardReady, () => checkServers(client));
     setInterval(() => void checkServers(client), EVERY_MS).unref();
     await checkServers(client, true);
   },

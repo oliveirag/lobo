@@ -44,7 +44,8 @@ those first with `/meeting cancel`. Everything else is in `/config`, and `/confi
 
 - Right away: the server's Jira login and its GitHub and Jira webhook secrets are deleted, and scheduled posts and reminders stop.
 - For 30 days: everything else is kept. Add him back in that time and your settings are as you left them. Bans, roles and giveaways that
-  ran out meanwhile end then, and reminders you missed are skipped. Connect GitHub and Jira again.
+  ran out meanwhile end then. Reminders, standups, digests and meetings you missed are skipped, and the next ones come as usual.
+  Connect GitHub and Jira again.
 - After 30 days: everything lobo saved for the server is deleted. A temporary ban or role that hadn't ended by then stays, so end it
   yourself.
 

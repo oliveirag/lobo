@@ -288,6 +288,10 @@ export class TestBot {
   leaves(server: FakeServer): void {
     this.client.guilds.cache.delete(server.id);
   }
+  /** Discord starts a new session, as it does after a longer break in the connection. */
+  async reconnects(): Promise<void> {
+    await this.client.emit(Events.ShardReady, 0, undefined);
+  }
   /** What lobo does every hour. */
   async hourlyCheck(): Promise<void> {
     await checkServers(this.discord);

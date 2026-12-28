@@ -52,6 +52,11 @@ function table(db: Prisma.TransactionClient, name: (typeof SERVER_TABLES)[number
   return db[key] as unknown as ServerTable;
 }
 
+/** The ids of the servers that removed lobo and still have something saved. */
+export async function removedServers(db: Prisma.TransactionClient = prisma): Promise<string[]> {
+  return (await db.serverRemoval.findMany({ select: { guildId: true } })).map((r) => r.guildId);
+}
+
 /** Deletes everything a server has saved, all or nothing with the rest of the transaction. */
 export async function deleteServerData(tx: Prisma.TransactionClient, guildId: string): Promise<void> {
   for (const name of SERVER_TABLES) await table(tx, name).deleteMany({ where: { guildId } });

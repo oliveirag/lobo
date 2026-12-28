@@ -218,8 +218,8 @@ export async function remindMeeting(client: Client, payload: RemindPayload): Pro
 }
 
 /**
- * Creates and posts next week's copy of a weekly meeting, or the next one still ahead if that's over too. Idempotent: a copy that already exists is
- * only posted if its message never went out.
+ * Creates and posts next week's copy of a weekly meeting, or the next one still ahead if that's over too. Idempotent: a copy
+ * that already exists is only posted if its message never went out.
  */
 export async function rollWeekly(
   client: Client,

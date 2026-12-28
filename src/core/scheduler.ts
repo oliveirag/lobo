@@ -2,6 +2,7 @@ import type { Prisma } from '@prisma/client';
 import type { Client } from 'discord.js';
 import { prisma } from '../db.js';
 import type { Logger } from './log.js';
+import { removedServers } from './serverData.js';
 import type { JobHandler } from './types.js';
 
 /** Pass `db` to schedule inside a caller's transaction. */
@@ -81,7 +82,7 @@ export class Scheduler {
     try {
       const registeredTypes = [...this.handlers.keys()].flatMap((type) => [type, `${MISSED}${type}`]);
       if (registeredTypes.length === 0) return 0;
-      const removed = (await prisma.serverRemoval.findMany({ select: { guildId: true } })).map((r) => r.guildId);
+      const removed = await removedServers();
       const here = this.opts.serverIds && { in: [...this.opts.serverIds()] };
       const due = await prisma.job.findMany({
         where: {

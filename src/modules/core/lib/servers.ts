@@ -6,7 +6,7 @@ import { deleteOldServers, noteMissedRemovals, reportUnknownServers } from './re
 type Step = { what: string; run: (client: Client) => Promise<void> };
 
 const steps: Step[] = [
-  { what: 'greeting new servers', run: (client) => greetNewServers(client, client.guilds.cache.values()) },
+  { what: 'catching up on joins', run: (client) => greetNewServers(client, client.guilds.cache.values()) },
   { what: 'looking for missed removals', run: noteMissedRemovals },
   { what: 'deleting the data of servers that removed lobo', run: deleteOldServers },
 ];
