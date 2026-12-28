@@ -412,6 +412,8 @@ export class FakeServer {
   joinedTimestamp = Date.parse('2026-01-01T00:00:00Z');
   /** Set when lobo was removed while he was reconnecting: Discord knows, but discord.js still lists the server. */
   leftUnnoticed = false;
+  /** Where lobo's own role sits. Discord puts it at the bottom when he's added back, until someone drags it up. */
+  loboRank = 100;
   /** Where Discord itself posts, like "ana joined". A server can turn it off. */
   systemChannel: FakeChannel | null = null;
   readonly channels = {
@@ -456,9 +458,15 @@ export class FakeServer {
     readonly id = snowflake(),
   ) {
     const cache = new Collection<string, FakeMember>();
+    const rank = (): number => this.loboRank;
     this.members = {
       cache,
-      me: new FakeMember(this, client.user, { permissions: PermissionsBitField.All, rank: 100 }),
+      me: new FakeMember(this, client.user, {
+        permissions: PermissionsBitField.All,
+        get rank() {
+          return rank();
+        },
+      }),
       fetch: async (id: string): Promise<FakeMember> => {
         const member = cache.get(id);
         if (!member) throw apiError(RESTJSONErrorCodes.UnknownMember);
@@ -507,7 +515,33 @@ Object.setPrototypeOf(FakeServer.prototype, Guild.prototype);
 
 type Listener = (...args: unknown[]) => unknown;
 
-export class FakeClient {
+class FakeEvents {
+  private readonly listeners = new Map<string, Listener[]>();
+
+  on(name: string, listener: Listener): this {
+    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
+    return this;
+  }
+  once(name: string, listener: Listener): this {
+    const wrapped: Listener = (...args) => {
+      this.listeners.set(name, (this.listeners.get(name) ?? []).filter((l) => l !== wrapped));
+      return listener(...args);
+    };
+    return this.on(name, wrapped);
+  }
+  /** For a restart: the bot that was listening is gone. */
+  removeAllListeners(): void {
+    this.listeners.clear();
+  }
+  /** Unlike the real client, resolves once every handler has finished. */
+  async emit(name: string, ...args: unknown[]): Promise<void> {
+    await Promise.all((this.listeners.get(name) ?? []).map((listener) => listener(...args)));
+  }
+}
+
+export class FakeClient extends FakeEvents {
+  /** What Discord sends, before discord.js handles it. */
+  readonly ws = new FakeEvents();
   /** Everyone and every server Discord knows about, including servers lobo has left. */
   readonly people = new Map<string, FakeUser>();
   readonly servers: FakeServer[] = [];
@@ -535,7 +569,6 @@ export class FakeClient {
   readonly unlisted = new Map<string, FakeServer>();
   /** Set this to make asking Discord about servers fail. */
   failLookups: Error | null = null;
-  private readonly listeners = new Map<string, Listener[]>();
 
   readonly channels = (() => {
     const all = () => new Collection([...this.guilds.cache.values()].flatMap((s) => [...s.channels.cache]));
@@ -561,24 +594,9 @@ export class FakeClient {
     send: async (id: string, payload: Payload): Promise<void> => (await this.users.fetch(id)).send(payload),
   };
 
-  on(name: string, listener: Listener): this {
-    this.listeners.set(name, [...(this.listeners.get(name) ?? []), listener]);
-    return this;
-  }
-  once(name: string, listener: Listener): this {
-    const wrapped: Listener = (...args) => {
-      this.listeners.set(name, (this.listeners.get(name) ?? []).filter((l) => l !== wrapped));
-      return listener(...args);
-    };
-    return this.on(name, wrapped);
-  }
-  /** For a restart: the bot that was listening is gone. */
-  removeAllListeners(): void {
-    this.listeners.clear();
-  }
-  /** Unlike the real client, resolves once every handler has finished. */
-  async emit(name: string, ...args: unknown[]): Promise<void> {
-    await Promise.all((this.listeners.get(name) ?? []).map((listener) => listener(...args)));
+  override removeAllListeners(): void {
+    super.removeAllListeners();
+    this.ws.removeAllListeners();
   }
 }
 

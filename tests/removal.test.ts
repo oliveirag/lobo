@@ -141,6 +141,37 @@ describe('noticing a removal', () => {
     expect(await connected(b)).toBe(true);
   });
 
+  it('notices a removal during an outage as soon as he is connected again', async () => {
+    await connectAll(a);
+    await connectAll(b);
+    await bot.outage(a);
+    await bot.outage(b);
+    a.leftUnnoticed = true;
+    await bot.reconnects();
+    expect(await connected(a)).toBe(false);
+    expect(await connected(b)).toBe(true);
+  });
+
+  it('never takes a server in an outage for a removal, whatever Discord answers about it', async () => {
+    await connectAll(a);
+    await bot.outage(a);
+    bot.client.failLookups = apiError(10004);
+    await bot.reconnects();
+    bot.client.failLookups = null;
+    // Now the list of his servers leaves it out as well.
+    a.leftUnnoticed = true;
+    await bot.hourlyCheck();
+    expect(await connected(a)).toBe(true);
+  });
+
+  it("doesn't take one incomplete list from Discord for a removal", async () => {
+    await connectAll(a);
+    a.leftUnnoticed = true;
+    bot.client.unlisted.set(a.id, a);
+    await bot.hourlyCheck();
+    expect(await connected(a)).toBe(true);
+  });
+
   it('ends his access when he was removed and added back while he was off, and keeps the rest', async () => {
     const hook = await connectAll(a);
     bot = await bot.restart(() => {
@@ -204,6 +235,15 @@ describe('what was still running when a server removed lobo', () => {
     await bot.removedFrom(a);
     await bot.addedTo(a);
     expect((await bot.enterCode(mia, beforeCode.answer, page.code!)).text).toContain('no Jira sign-in waiting');
+
+    // He only sees that he joined again, not that he was removed.
+    const unnoticed = await bot.command(mia, 'config team jira');
+    const { code: oldCode } = await bot.browse(bot.atlassian.signIn(signInLink(unnoticed), { sites: [site] }));
+    await bot.outage(a);
+    wait(1000);
+    bot.joins(a);
+    await bot.recovers(a);
+    expect((await bot.enterCode(mia, unnoticed.answer, oldCode!)).text).toContain('no Jira sign-in waiting');
 
     await atEveryMoment(async () => {
       const panel = await bot.command(mia, 'config team jira');
@@ -323,6 +363,57 @@ describe('scheduled posts and reminders after a removal', () => {
     await bot.runDueJobs();
     expect([a.banned.has(bo.id), cy.roleNames]).toEqual([false, []]);
     expect(texts(a).at(-1)).toContain(`Congrats <@${dee.id}>`);
+  });
+
+  it('end a role later when lobo comes back below it', async () => {
+    const [cy, dee] = [a.member('cy'), a.member('dee')];
+    await run(a, 'temprole', { user: cy, role: a.role('Guest'), duration: '1h' });
+    await run(a, 'temprole', { user: dee, role: a.role('Visitor'), duration: '11d' }, a.member('ada', { permissions: PermissionFlagsBits.Administrator, rank: 90 }));
+    await bot.removedFrom(a);
+    wait(10 * DAY);
+    a.loboRank = 1;
+    await bot.addedTo(a);
+    await bot.runDueJobs();
+    await bot.runDueJobs(at(11 * DAY));
+    expect([cy.roleNames, dee.roleNames]).toEqual([['Guest'], ['Visitor']]);
+
+    // Someone drags his role back up.
+    a.loboRank = 100;
+    await bot.runDueJobs(at(11 * DAY + HOUR));
+    expect([cy.roleNames, dee.roleNames]).toEqual([[], []]);
+  });
+
+  it("don't end a role early that someone gave again in the meantime", async () => {
+    const [cy, guest] = [a.member('cy'), a.role('Guest')];
+    await run(a, 'temprole', { user: cy, role: guest, duration: '1h' });
+    await bot.removedFrom(a);
+    wait(DAY);
+    a.loboRank = 1;
+    await bot.addedTo(a);
+    await bot.runDueJobs();
+
+    a.loboRank = 100;
+    await run(a, 'temprole', { user: cy, role: guest, duration: '2d' });
+    await bot.runDueJobs(at(DAY + 2 * HOUR));
+    expect(cy.roleNames).toEqual(['Guest']);
+    await bot.runDueJobs(at(3 * DAY + HOUR));
+    expect(cy.roleNames).toEqual([]);
+  });
+
+  it('stop even when the removal comes while lobo is busy with another server', async () => {
+    const zoe = a.member('zoe');
+    b.member(zoe.user);
+    await run(b, 'remind set', { when: '1h', about: 'tea' });
+    await run(a, 'remind set', { when: '61m', about: 'cake', dm: true }, zoe);
+    const channel = b.channel('general');
+    const send = channel.send.bind(channel);
+    channel.send = async (payload) => {
+      await bot.removedFrom(a);
+      return send(payload);
+    };
+    await bot.runDueJobs(at(2 * HOUR));
+    expect(texts(b).at(-1)).toContain('tea');
+    expect(zoe.user.dms).toEqual([]);
   });
 
   it("skip what is out of date, and pick up again from the next one", async () => {

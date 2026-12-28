@@ -15,17 +15,20 @@ const KEEP_MS = 30 * 24 * 60 * 60_000;
 /** Prisma's own limit is 5 seconds, which a server with a lot of saved events could need. */
 const DELETE_TIMEOUT_MS = 60_000;
 
-/** What is only in memory: unfinished sign-ins, recent messages for automod, and copies of saved settings. */
+/** What is only in memory: recent messages for automod, and copies of saved settings. */
 function forgetServer(guildId: string): void {
-  dropSignIns(guildId);
   forgetMessages(guildId);
   forgetModuleChoices(guildId);
   forgetAutomod(guildId);
   forgetRoutes(guildId);
 }
 
-/** Ends a server's access to GitHub and Jira. Posts still waiting go too: nobody wants old news when they reconnect. */
+/**
+ * Ends a server's access to GitHub and Jira, unfinished sign-ins included. Posts still waiting go too: nobody wants old news
+ * when they reconnect.
+ */
 export async function disconnect(tx: Prisma.TransactionClient, guildId: string): Promise<void> {
+  dropSignIns(guildId);
   await tx.feedConnection.deleteMany({ where: { guildId } });
   await tx.jiraConnection.deleteMany({ where: { guildId } });
   await tx.job.deleteMany({ where: { guildId, type: NOTIFY_JOB } });
@@ -87,6 +90,16 @@ function dropServer(client: Client, guildId: string): void {
   const channels = client.guilds.cache.get(guildId)?.channels.cache;
   for (const id of channels?.keys() ?? []) client.channels.cache.delete(id);
   client.guilds.cache.delete(guildId);
+}
+
+/**
+ * When lobo connects again, Discord names every server he's in, also the ones in an outage. discord.js would list one that
+ * was in an outage and isn't named anymore as in an outage forever, so forget it. The next check asks about it.
+ */
+export function dropUnnamed(client: Client, named: ReadonlySet<string>): void {
+  for (const guild of [...client.guilds.cache.values()]) {
+    if (!guild.available && !named.has(guild.id)) dropServer(client, guild.id);
+  }
 }
 
 /** Finds the servers that removed lobo without him hearing about it. */
