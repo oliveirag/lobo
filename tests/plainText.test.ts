@@ -252,6 +252,11 @@ describe('text from Jira in /sprint', () => {
     });
   });
 
+  it('keeps the indents in a goal', async () => {
+    const { goal } = await sprint('Sprint 1', [{ key: 'APP-1', summary: 'Docs' }], '- Login  \n  - Google\n    # Big\n- Docs');
+    expect(goal).toBe('\\- Login\n  \\- Google\n    \\# Big\n\\- Docs');
+  });
+
   it("leaves out a goal and a name with nothing to see in them", async () => {
     const { goal, fields } = await sprint('Sprint 1', [{ key: 'APP-1', summary: 'Docs', assignee: '\u202e' }], '\u202e');
     expect(goal).toBeUndefined();
