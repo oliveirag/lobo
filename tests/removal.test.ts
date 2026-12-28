@@ -4,6 +4,22 @@ import { prisma } from '../src/db.js';
 import { buttonIn, signInLink, startBot, type TestBot } from './bot.js';
 import { apiError, type FakeServer } from './discord.js';
 
+/** Runs right before each query, transaction and request to Atlassian. */
+const step = vi.hoisted(() => ({ before: null as (() => Promise<void>) | null }));
+vi.mock('../src/db.js', async (original) => {
+  const { prisma } = await original<typeof import('../src/db.js')>();
+  const $allOperations = async ({ args, query }: { args: unknown; query: (args: unknown) => Promise<unknown> }) => {
+    await step.before?.();
+    return query(args);
+  };
+  const client = prisma.$extends({ query: { $allOperations } });
+  const $transaction = async (...args: unknown[]) => {
+    await step.before?.();
+    return (client.$transaction as (...args: unknown[]) => Promise<unknown>)(...args);
+  };
+  return { prisma: new Proxy(client, { get: (target, key) => (key === '$transaction' ? $transaction : Reflect.get(target, key)) }) };
+});
+
 const DAY = 86_400_000;
 const manager = (server: FakeServer) => server.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
 /** Someone new each time, because some commands make people wait. */
@@ -188,22 +204,40 @@ describe('what was still running when a server removed lobo', () => {
   const logins = async (server: FakeServer) =>
     (await prisma.feedConnection.count({ where: { guildId: server.id } })) + (await prisma.jiraConnection.count({ where: { guildId: server.id } }));
 
-  /** Removes lobo right after something started, then a little later each time, until it's done before he's removed. */
+  /**
+   * Does something again and again, and removes lobo while it runs: before its first query or request, then before its
+   * second, and so on. Counted in steps, not in time, so it's the same on a slow computer. Ends with a removal after it's done.
+   */
   async function atEveryMoment(prepare: () => Promise<() => Promise<unknown>>) {
-    let finishedFirst = false;
-    for (let moment = 0; !finishedFirst; moment++) {
+    const handle = bot.atlassian.handle.bind(bot.atlassian);
+    bot.atlassian.handle = async (...args) => {
+      await step.before?.();
+      return handle(...args);
+    };
+    let moment = 0;
+    for (let during = true; during; moment++) {
       const start = await prepare();
-      let done = false;
-      const running = start().then(() => (done = true));
-      for (let i = 0; i < moment; i++) await new Promise((resolve) => setImmediate(resolve));
-      finishedFirst = done;
-      await bot.removedFrom(a);
-      await running;
-      expect(await logins(a), `removed at moment ${moment}`).toBe(0);
-      expect(await prisma.job.count({ where: { guildId: a.id, type: 'dev.notify' } }), `removed at moment ${moment}`).toBe(0);
+      let removal: Promise<void> | null = null;
+      let steps = 0;
+      step.before = async () => {
+        if (steps++ < moment) return;
+        step.before = null;
+        removal = bot.removedFrom(a);
+        // Lets the removal get in line first. Inside a transaction it has to wait for the end of that, as it would for real.
+        await new Promise((resolve) => setImmediate(resolve));
+      };
+      await start();
+      step.before = null;
+      during = removal !== null;
+      await (removal ?? bot.removedFrom(a));
+      expect(await logins(a), `removed at step ${moment}`).toBe(0);
+      expect(await prisma.job.count({ where: { guildId: a.id, type: 'dev.notify' } }), `removed at step ${moment}`).toBe(0);
       wait(1000);
       await bot.addedTo(a);
     }
+    bot.atlassian.handle = handle;
+    // Otherwise he was never removed while it ran.
+    expect(moment).toBeGreaterThan(1);
   }
 
   it("doesn't save a new webhook secret", async () => {
