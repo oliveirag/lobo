@@ -60,7 +60,8 @@ export async function enforce(message: Message<true>, violation: Violation, rule
       member,
       moderator: AUTOMOD(message.client.user.id),
       action: rule.action,
-      reason: `Automod: ${violation.reason}`,
+      // Without the link's domain: cases are saved, and nothing someone wrote in chat should be.
+      reason: violation.rule === 'links' ? 'Automod: Posted a link' : `Automod: ${violation.reason}`,
       duration: rule.action === 'timeout' ? (rule.duration ?? DEFAULT_TIMEOUT) : null,
     });
   } catch (error) {
