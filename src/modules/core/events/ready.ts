@@ -1,10 +1,15 @@
 import { Events, type Client } from 'discord.js';
 import { event } from '../../../core/define.js';
-import { greetNewServers } from '../lib/hello.js';
+import { checkServers } from '../lib/servers.js';
 
-// Joins that happened while lobo was off.
+const EVERY_MS = 60 * 60_000;
+
+// What happened while lobo was off, and then whatever he misses while running.
 export default event({
   name: Events.ClientReady,
   once: true,
-  run: (client: Client<true>) => greetNewServers(client, client.guilds.cache.values()),
+  async run(client: Client<true>) {
+    setInterval(() => void checkServers(client), EVERY_MS).unref();
+    await checkServers(client, true);
+  },
 });

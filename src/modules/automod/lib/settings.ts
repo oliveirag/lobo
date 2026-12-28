@@ -40,6 +40,10 @@ export async function getAutomod(guildId: string): Promise<AutomodConfig> {
   return config;
 }
 
+export function forgetAutomod(guildId: string): void {
+  cache.delete(guildId);
+}
+
 export function clearAutomodCache(): void {
   cache.clear();
 }

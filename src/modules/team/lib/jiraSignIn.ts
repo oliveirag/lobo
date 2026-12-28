@@ -41,6 +41,11 @@ function drop(signIn: SignIn): void {
 
 const expired = (signIn: SignIn): boolean => signIn.expiresAt <= Date.now();
 
+/** Forgets every sign-in someone started in this server, logins included. */
+export function dropSignIns(guildId: string): void {
+  for (const signIn of byManager.values()) if (signIn.guildId === guildId) drop(signIn);
+}
+
 export function startSignIn(by: Started): SignIn {
   for (const old of byManager.values()) if (expired(old)) drop(old);
   const previous = byManager.get(managerKey(by));
