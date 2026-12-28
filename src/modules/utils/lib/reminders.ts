@@ -4,6 +4,7 @@ import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
 import { sendTo } from '../../../core/post.js';
 import { scheduleJob } from '../../../core/scheduler.js';
+import { removedServers } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
 
 export const JOB_REMIND = 'utils.remind';
@@ -22,9 +23,12 @@ export async function createReminder(input: {
   now?: Date;
 }): Promise<Reminder> {
   if (input.seconds > MAX_REMIND_SECONDS) throw new UserError('Reminders max out at a year.');
-  const active = await prisma.reminder.count({ where: { userId: input.userId } });
+  const now = input.now ?? new Date();
+  // Without the ones that wait because lobo isn't in their server: they can't be seen or deleted from here.
+  const elsewhere = { notIn: await removedServers() };
+  const active = await prisma.reminder.count({ where: { userId: input.userId, guildId: elsewhere, dueAt: { gt: now } } });
   if (active >= MAX_ACTIVE) throw new UserError(`You have ${MAX_ACTIVE} reminders going. Delete one with \`/remind delete\` first.`);
-  const dueAt = new Date((input.now ?? new Date()).getTime() + input.seconds * 1000);
+  const dueAt = new Date(now.getTime() + input.seconds * 1000);
   return prisma.$transaction(async (tx) => {
     const { seconds: _, now: __, ...data } = input;
     const reminder = await tx.reminder.create({ data: { ...data, dueAt } });

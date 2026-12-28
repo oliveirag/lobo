@@ -131,6 +131,16 @@ describe('noticing a removal', () => {
     expect(await connected(b)).toBe(true);
   });
 
+  // Waiting for the hourly check could miss it for good: discord.js ignores being added back to a server it still lists.
+  it('notices as soon as he is connected again', async () => {
+    await connectAll(a);
+    await connectAll(b);
+    a.leftUnnoticed = true;
+    await bot.reconnects();
+    expect(await connected(a)).toBe(false);
+    expect(await connected(b)).toBe(true);
+  });
+
   it('ends his access when he was removed and added back while he was off, and keeps the rest', async () => {
     const hook = await connectAll(a);
     bot = await bot.restart(() => {
@@ -257,6 +267,21 @@ describe('scheduled posts and reminders after a removal', () => {
     expect(ben.user.dms.map((m) => m.content)).toEqual([expect.stringContaining('cake in Beta')]);
     const others = texts(b).join('\n');
     for (const part of ['tea in Beta', 'Standup · 2030-01-07', 'Weekly digest', 'Demo Beta', 'Sync Beta** starts']) expect(others).toContain(part);
+  });
+
+  it("don't count toward someone's limit in other servers", async () => {
+    const zoe = a.member('zoe');
+    const inBeta = b.member(zoe.user);
+    // Only a bot started now takes the wait between commands from the test's clock.
+    bot = await bot.restart();
+    for (let i = 0; i < 25; i++) {
+      await run(a, 'remind set', { when: '30d', about: `tea ${i}` }, zoe);
+      wait(60_000);
+    }
+    expect((await bot.command(inBeta, 'remind set', { when: '1h', about: 'cake' })).text).toContain('You have 25 reminders');
+    wait(60_000);
+    await bot.removedFrom(a);
+    await run(b, 'remind set', { when: '1h', about: 'cake' }, inBeta);
   });
 
   it('wait while Discord leaves the server out, and then still come', async () => {
