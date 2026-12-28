@@ -21,4 +21,10 @@ export default job({
     if (!(await isModuleEnabled(guildId, team))) return;
     await openStandup(client, guildId);
   },
+  async missed(payload, { guildId }) {
+    const { version } = payloadSchema.parse(payload);
+    if (!guildId) return;
+    const settings = await getSettings(guildId);
+    if (settings.standupVersion === version) await scheduleNextOpen(settings, new Date());
+  },
 });

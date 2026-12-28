@@ -2,7 +2,7 @@ import { PermissionFlagsBits } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { log } from '../src/core/log.js';
 import { prisma } from '../src/db.js';
-import { startBot, type TestBot } from './bot.js';
+import { startBot, webhookIn, type TestBot } from './bot.js';
 import type { FakeServer } from './discord.js';
 
 // The whole bot, with two servers at once. Each test acts in one server and checks what the other sees.
@@ -130,7 +130,10 @@ describe('two servers sharing one bot', () => {
     await bot.removedFrom(a);
     a.systemChannel = a.channel('lobby');
     await bot.addedTo(a);
-    await bot.github(hook, 'pull_request', mergedPr);
+    // Being removed ended the old webhook, so a manager connects again.
+    expect((await bot.github(hook, 'pull_request', mergedPr)).statusCode).toBe(401);
+    const next = webhookIn(await bot.command(manager(a), 'config dev reconnect', { source: 'github' }));
+    await bot.github(next, 'pull_request', mergedPr);
     await bot.runDueJobs();
     expect(dev.sent).toHaveLength(1);
   });

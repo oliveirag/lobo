@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { scheduleJob } from '../../../core/scheduler.js';
+import { LeftServer, saveWhileHere } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
 import dev from '../index.js';
 import { feedChannel } from './feeds.js';
@@ -115,7 +116,7 @@ async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Dat
   if (await alreadyStored(delivery, incoming)) return { duplicate: true, stored: 0, queued: 0 };
 
   try {
-    return await prisma.$transaction(async (tx) => {
+    return await saveWhileHere(guildId, async (tx) => {
       let queued = 0;
       for (const { deliveryId, event, channelId } of incoming) {
         const row = await tx.feedEvent.create({
@@ -143,6 +144,7 @@ async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Dat
       return { duplicate: false, stored: incoming.length, queued };
     });
   } catch (error) {
+    if (error instanceof LeftServer) return { duplicate: false, stored: 0, queued: 0 };
     // Two copies of the same delivery raced past the check above.
     if (error instanceof Prisma.PrismaClientKnownRequestError && error.code === 'P2002') {
       return { duplicate: true, stored: 0, queued: 0 };

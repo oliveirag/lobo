@@ -5,6 +5,8 @@ import { getAutomod } from './settings.js';
 
 const tracker = new Tracker();
 
+export const forgetMessages = (guildId: string): void => tracker.forgetAll(`${guildId}:`);
+
 /** Runs automod on a new or edited message. Edits skip spam and duplicates and don't count as sends. */
 export async function checkMessage(message: Message, edited: boolean): Promise<void> {
   if (message.author.bot || !message.inGuild() || !message.member || message.system) return;

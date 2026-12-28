@@ -65,6 +65,10 @@ export class Tracker {
   forget(key: string): void {
     this.seen.delete(key);
   }
+
+  forgetAll(prefix: string): void {
+    for (const key of this.seen.keys()) if (key.startsWith(prefix)) this.seen.delete(key);
+  }
 }
 
 export function hostAllowed(host: string, allowed: readonly string[]): boolean {

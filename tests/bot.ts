@@ -1,6 +1,14 @@
 import type { Readable } from 'node:stream';
 import { fileURLToPath } from 'node:url';
-import { ApplicationCommandOptionType, Events, PermissionFlagsBits, type APIApplicationCommandOption, type Client, type Interaction } from 'discord.js';
+import {
+  ApplicationCommandOptionType,
+  Events,
+  GatewayDispatchEvents,
+  PermissionFlagsBits,
+  type APIApplicationCommandOption,
+  type Client,
+  type Interaction,
+} from 'discord.js';
 import { vi } from 'vitest';
 import { Cooldowns } from '../src/core/cooldowns.js';
 import { handleClick, handleCommand } from '../src/core/dispatch.js';
@@ -12,6 +20,7 @@ import { log } from '../src/core/log.js';
 import { Scheduler } from '../src/core/scheduler.js';
 import type { Registry } from '../src/core/types.js';
 import { useEnv, type Env } from '../src/env.js';
+import { checkServers } from '../src/modules/core/lib/servers.js';
 import type { Webhook } from '../src/modules/dev/lib/connections.js';
 import { signBody } from '../src/modules/dev/lib/signature.js';
 import { FakeAtlassian, type FakeAccount } from './atlassian.js';
@@ -281,8 +290,23 @@ export class TestBot {
     await this.client.emit(Events.GuildCreate, server);
   }
   async removedFrom(server: FakeServer): Promise<void> {
-    this.client.guilds.cache.delete(server.id);
+    this.leaves(server);
     await this.client.emit(Events.GuildDelete, server);
+  }
+
+  /** Someone removes lobo and Discord hasn't told him yet. */
+  leaves(server: FakeServer): void {
+    this.client.guilds.cache.delete(server.id);
+  }
+  /** Discord starts a new session, as it does after a longer break in the connection. It names every server he's in. */
+  async reconnects(): Promise<void> {
+    const guilds = [...this.client.guilds.cache.values()].filter((s) => !s.leftUnnoticed).map((s) => ({ id: s.id, unavailable: true }));
+    await this.client.ws.emit(GatewayDispatchEvents.Ready, { guilds }, 0);
+    await this.client.emit(Events.ShardReady, 0, undefined);
+  }
+  /** What lobo does every hour. */
+  async hourlyCheck(): Promise<void> {
+    await checkServers(this.discord);
   }
 
   /** Follows a repo on GitHub, and returns the webhook lobo gave the manager for it. */
@@ -364,7 +388,14 @@ export class TestBot {
     if (this.runningJobs) throw new Error('Due jobs are already running');
     this.runningJobs = true;
     const handlers = this.registry.modules.flatMap((m) => m.jobs);
-    const scheduler = new Scheduler({ handlers, log, client: this.discord, maxAttempts: 1, batchSize: 10_000 });
+    const scheduler = new Scheduler({
+      handlers,
+      log,
+      client: this.discord,
+      serverIds: () => this.client.guilds.cache.keys(),
+      maxAttempts: 1,
+      batchSize: 10_000,
+    });
     const pinned = vi.getMockedSystemTime();
     vi.setSystemTime(at);
     try {

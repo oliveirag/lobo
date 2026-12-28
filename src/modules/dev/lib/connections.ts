@@ -1,6 +1,7 @@
 import type { FeedConnection } from '@prisma/client';
 import { UserError } from '../../../core/errors.js';
 import { randomToken, seal, sha256, unseal } from '../../../core/secrets.js';
+import { saveWhileHere } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
 import type { Env } from '../../../env.js';
 import { SOURCE_LABEL } from './feeds.js';
@@ -49,11 +50,13 @@ function newConnection(key: Buffer, guildId: string, source: FeedSource) {
 async function save(env: Env, guildId: string, source: FeedSource, replace: boolean): Promise<Webhook> {
   const { key, publicUrl } = requireSetup(env, source);
   const fresh = newConnection(key, guildId, source);
-  const connection = await prisma.feedConnection.upsert({
-    where: { guildId_source: { guildId, source } },
-    create: { guildId, source, ...fresh },
-    update: replace ? fresh : {},
-  });
+  const connection = await saveWhileHere(guildId, (tx) =>
+    tx.feedConnection.upsert({
+      where: { guildId_source: { guildId, source } },
+      create: { guildId, source, ...fresh },
+      update: replace ? fresh : {},
+    }),
+  );
   const saved = credentials(key, connection);
   if (!saved) {
     throw new UserError(`I can't read this server's saved ${SOURCE_LABEL[source]} secret anymore. Get a new one with ${reconnectCommand(source)}.`);

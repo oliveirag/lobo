@@ -218,8 +218,8 @@ export async function remindMeeting(client: Client, payload: RemindPayload): Pro
 }
 
 /**
- * Creates and posts next week's copy of a weekly meeting. Idempotent: a copy that already exists is
- * only posted if its message never went out.
+ * Creates and posts next week's copy of a weekly meeting, or the next one still ahead if that's over too. Idempotent: a copy
+ * that already exists is only posted if its message never went out.
  */
 export async function rollWeekly(
   client: Client,
@@ -229,7 +229,8 @@ export async function rollWeekly(
 ): Promise<SdMeeting | null> {
   const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
   if (!meeting?.weekly || meeting.cancelledAt) return null;
-  const startsAt = sameTimeNextWeek(meeting.startsAt, timeZone);
+  let startsAt = sameTimeNextWeek(meeting.startsAt, timeZone);
+  while (startsAt <= now) startsAt = sameTimeNextWeek(startsAt, timeZone);
   let next = await prisma.sdMeeting.findFirst({
     where: { guildId: meeting.guildId, title: meeting.title, startsAt, cancelledAt: null },
   });

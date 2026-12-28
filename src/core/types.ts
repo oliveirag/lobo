@@ -62,6 +62,11 @@ export interface JobContext {
 export interface JobHandler {
   type: string;
   run(payload: unknown, job: JobContext): Promise<void>;
+  /**
+   * What to do once lobo is back in a server, if the job came due while he was out: 'run' it late, or something else.
+   * Left out, it's skipped, because posts and reminders are out of date by then.
+   */
+  missed?: 'run' | ((payload: unknown, job: JobContext) => Promise<void>);
 }
 
 export interface ModuleMeta {

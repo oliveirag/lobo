@@ -9,6 +9,7 @@ const payloadSchema = z.object({ meetingId: z.number().int() });
 // Runs when a weekly meeting starts and posts next week's copy, so RSVPs open a week ahead.
 export default job({
   type: JOBS.meetingNext,
+  missed: 'run',
   async run(payload, { client, guildId }) {
     const { meetingId } = payloadSchema.parse(payload);
     if (!guildId) return;

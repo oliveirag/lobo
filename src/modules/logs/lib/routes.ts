@@ -88,6 +88,11 @@ export async function isIgnored(client: Client, guildId: string, channelId: stri
   return ignored.size > 0 && channelChain(client, channelId).some((id) => ignored.has(id));
 }
 
+export function forgetRoutes(guildId: string): void {
+  cache.delete(guildId);
+  ignoreCache.delete(guildId);
+}
+
 export function clearLogCache(): void {
   cache.clear();
   ignoreCache.clear();

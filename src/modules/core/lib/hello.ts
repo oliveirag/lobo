@@ -1,7 +1,10 @@
 import { ChannelType, PermissionFlagsBits, type Client, type Guild, type TextChannel } from 'discord.js';
 import { log } from '../../../core/log.js';
 import { isPermanent } from '../../../core/post.js';
+import { markMissed } from '../../../core/scheduler.js';
+import { removedServers } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
+import { disconnect } from './removal.js';
 
 const HELLO = [
   "Woof! I'm lobo, a husky. Thanks for having me.",
@@ -54,16 +57,25 @@ function noteJoins(client: Client, guilds: Iterable<Guild>, joined?: Guild): Pro
       await tx.server.createMany({ data });
       for (const { guildId, joinedAt } of data) saved.set(guildId, joinedAt);
     }
+    const removed = new Set(await removedServers(tx));
     const fresh: Guild[] = [];
-    for (const guild of guilds) {
+    // Copied, because discord.js changes its list whenever a server comes or goes.
+    for (const guild of [...guilds]) {
       const known = saved.get(guild.id);
       const joinedAt = joinTime(guild);
+      // He's back, or never left. Even if it's noticed late, nothing gets deleted anymore.
+      if (removed.has(guild.id)) {
+        await tx.serverRemoval.delete({ where: { guildId: guild.id } });
+        await markMissed(guild.id, tx);
+      }
       if (!joinedAt) {
         // Its join time comes when the outage ends. Until then, note that he hasn't dealt with any join there.
         if (guild.id === joined?.id && !known) await tx.server.create({ data: { guildId: guild.id, joinedAt: new Date(0) } });
         continue;
       }
       if (known && joinedAt <= known) continue;
+      // Someone removed him and added him back, maybe while he was off. Being removed ends his access either way.
+      if (known) await disconnect(tx, guild.id);
       await tx.server.upsert({ where: { guildId: guild.id }, create: { guildId: guild.id, joinedAt }, update: { joinedAt } });
       if (Date.now() - joinedAt.getTime() < LATE_MS) fresh.push(guild);
     }

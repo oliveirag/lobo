@@ -2,6 +2,7 @@ import type { JiraConnection } from '@prisma/client';
 import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
 import { seal, unseal } from '../../../core/secrets.js';
+import { saveWhileHere } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
 import type { AtlassianApp, Env } from '../../../env.js';
 import { AtlassianDown, LoginRejected, atlassianRequest, renewLogin, type Login, type Site } from './atlassian.js';
@@ -79,7 +80,7 @@ export async function saveJira(env: Env, guildId: string, site: Site, login: Log
     siteUrl: site.url,
     login: seal(setup.key, owner(guildId), JSON.stringify(login)),
   };
-  await prisma.jiraConnection.upsert({ where: { guildId }, create: { guildId, ...data }, update: data });
+  await saveWhileHere(guildId, (tx) => tx.jiraConnection.upsert({ where: { guildId }, create: { guildId, ...data }, update: data }));
 }
 
 export async function forgetJira(guildId: string): Promise<void> {

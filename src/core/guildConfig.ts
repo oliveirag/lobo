@@ -45,6 +45,10 @@ export async function setModuleEnabled(guildId: string, module: string, enabled:
   await cache.get(guildId)?.then((choices) => choices.set(module, enabled), () => {});
 }
 
+export function forgetModuleChoices(guildId: string): void {
+  cache.delete(guildId);
+}
+
 export function clearGuildConfigCache(): void {
   cache.clear();
 }
