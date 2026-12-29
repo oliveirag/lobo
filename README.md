@@ -123,6 +123,10 @@ got its own webhook, run it once for each source to connect them.
 Each server can receive 300 deliveries a minute from each source, up to 5 MB each and 30 MB together. GitHub doesn't resend what
 lobo refuses. Jira resends only when lobo is busy or broken, up to five times, minutes apart.
 
+lobo stores at most 2,000 changes a day for each server, GitHub and Jira together. A day starts at midnight UTC, and a Jira update
+with ten changes counts as ten. What comes after that isn't posted and doesn't count in `/progress`. Stored activity is deleted
+after 120 days, the longest period `/progress` can show.
+
 If you host lobo yourself, this needs two variables. Without them GitHub and Jira can't be connected, and everything else works. The sprint has
 two more, see [Connecting Jira](#connecting-jira).
 

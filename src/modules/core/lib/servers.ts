@@ -1,5 +1,6 @@
 import type { Client } from 'discord.js';
 import { log } from '../../../core/log.js';
+import { cleanUp } from './cleanup.js';
 import { greetNewServers } from './hello.js';
 import { deleteOldServers, noteMissedRemovals, noteUnknownServers } from './removal.js';
 
@@ -11,10 +12,12 @@ const steps: Step[] = [
   { what: 'deleting the data of servers that removed lobo', run: deleteOldServers },
 ];
 
-/** Catches up on joins and removals. Each step runs even if one before it failed, and the next check tries again. */
+/** Catches up on joins and removals, then cleans up. Each step runs even if one before it failed, and the next check tries again. */
 export async function checkServers(client: Client, atStart = false): Promise<void> {
   const unknown: Step = { what: 'looking for servers without a record', run: noteUnknownServers };
-  for (const { what, run } of atStart ? [...steps, unknown] : steps) {
+  // Last, because the first one can take a while.
+  const cleaning: Step = { what: 'deleting old events and finished jobs', run: cleanUp };
+  for (const { what, run } of [...steps, ...(atStart ? [unknown] : []), cleaning]) {
     try {
       await run(client);
     } catch (error) {

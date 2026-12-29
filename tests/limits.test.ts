@@ -1,6 +1,7 @@
 import { PermissionFlagsBits } from 'discord.js';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/db.js';
+import progress from '../src/modules/team/commands/progress.js';
 import { startBot, type TestBot } from './bot.js';
 import type { FakeChannel, FakeServer } from './discord.js';
 
@@ -193,4 +194,85 @@ describe('the most changes a server can store in a day', () => {
     expect((await bot.github(hook, 'pull_request', elsewhere)).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
     expect((await bot.github(hook, 'pull_request', mergedPr('Fits'))).json()).toMatchObject({ stored: 1 });
   });
+});
+
+describe('cleaning up', () => {
+  const NOON = new Date('2030-06-15T12:00:00Z');
+  const DAY = 86_400_000;
+  const ago = (ms: number) => new Date(NOON.getTime() - ms);
+  const jobs = async () => (await prisma.job.findMany({ orderBy: { id: 'asc' } })).map((j) => j.payload);
+  const oldJob = (status: string, runAt: Date, name: string, guildId: string | null = a.id) =>
+    prisma.job.create({ data: { type: 'dev.notify', status, runAt, guildId, payload: name, createdAt: ago(400 * DAY) } });
+
+  beforeEach(() => vi.setSystemTime(NOON));
+
+  it('deletes events older than 120 days, in every server lobo is in, and nothing newer', async () => {
+    for (const server of [a, b]) {
+      await past(server, 'too old', 3, ago(120 * DAY + 1));
+      await past(server, 'just in time', 3, ago(120 * DAY));
+    }
+    await bot.hourlyCheck();
+    expect(await stored()).toEqual(Array.from({ length: 6 }, () => 'just in time'));
+  });
+
+  it('leaves /progress the same for the longest period it can show', async () => {
+    const days = progress.data.toJSON().options!.find((o) => o.name === 'days') as { max_value?: number };
+    await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    await bot.command(a.member('ana'), 'team link', { github: 'ana' });
+    await past(a, 'too old', 5, ago(120 * DAY + 1));
+    await past(a, 'first moment', 3, ago(120 * DAY));
+    await past(a, 'new', 4, ago(DAY));
+    // Someone else each time, because the command makes people wait.
+    const show = async (name: string) => (await bot.command(a.member(name), 'progress', { days: days.max_value! })).text;
+    const before = await show('bo');
+    expect(before).toContain('7 merged');
+    await bot.hourlyCheck();
+    expect(await prisma.feedEvent.count()).toBe(7);
+    expect(await show('cy')).toBe(before);
+  });
+
+  it('deletes jobs that finished over 7 days ago, but never one that is pending or running', async () => {
+    for (const status of ['done', 'failed', 'pending', 'running']) {
+      await oldJob(status, ago(7 * DAY + 1), `old ${status}`);
+      await oldJob(status, ago(7 * DAY), `new ${status}`);
+    }
+    await oldJob('done', ago(8 * DAY), 'old without a server', null);
+    await bot.hourlyCheck();
+    expect(await jobs()).toEqual(['new done', 'new failed', 'old pending', 'new pending', 'old running', 'new running']);
+  });
+
+  it('keeps the events and waiting jobs of a server that removed lobo, for when it adds him back', async () => {
+    await bot.connected();
+    await past(a, 'too old', 3, ago(121 * DAY));
+    await prisma.job.create({ data: { type: 'mod.unban', guildId: a.id, runAt: ago(8 * DAY), payload: 'null' } });
+    await prisma.job.create({ data: { type: 'missed:mod.unban', guildId: a.id, runAt: ago(8 * DAY), payload: 'null' } });
+    await bot.removedFrom(a);
+    await bot.hourlyCheck();
+    expect(await stored()).toHaveLength(3);
+    expect(await prisma.job.count({ where: { guildId: a.id, status: 'pending' } })).toBe(2);
+  });
+
+  it('answers commands and webhooks while it deletes 100,000 rows', async () => {
+    const [cutEvents, cutJobs] = [ago(121 * DAY).getTime(), ago(8 * DAY).getTime()];
+    const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const numbers = 'WITH RECURSIVE n(i) AS (SELECT 1 UNION ALL SELECT i + 1 FROM n WHERE i < 50000)';
+    await prisma.$executeRawUnsafe(`INSERT INTO "FeedEvent" ("guildId", "deliveryId", "source", "kind", "key", "title", "createdAt")
+      ${numbers} SELECT '${b.id}', 'github:' || i, 'github', 'pr.merged', 'o/r', 'Old', ${cutEvents} FROM n`);
+    await prisma.$executeRawUnsafe(`INSERT INTO "Job" ("type", "guildId", "payload", "runAt", "status", "createdAt")
+      ${numbers} SELECT 'dev.notify', '${b.id}', 'null', ${cutJobs}, 'done', ${cutJobs} FROM n`);
+    const left = async () => (await prisma.feedEvent.count({ where: { title: 'Old' } })) + (await prisma.job.count({ where: { status: 'done' } }));
+    expect(await left()).toBe(100_000);
+
+    const cleaning = bot.hourlyCheck();
+    await vi.waitUntil(async () => (await left()) < 100_000, 30_000);
+    expect((await bot.github(hook, 'pull_request', mergedPr('Meanwhile'))).statusCode).toBe(202);
+    expect((await bot.command(manager(a), 'config dev list')).text).toContain('o/r');
+    // Another check that starts meanwhile doesn't clean up a second time.
+    await bot.hourlyCheck();
+    expect(await left()).toBeGreaterThan(50_000);
+
+    await cleaning;
+    expect(await left()).toBe(0);
+    expect(await stored()).toEqual([expect.stringContaining('Meanwhile')]);
+  }, 60_000);
 });
