@@ -316,7 +316,7 @@ describe('/setup', () => {
       const ideas = a.channel('ideas');
       ideas.denied = PermissionFlagsBits.CreatePublicThreads;
       const refused = (await bot.command(mia, 'config suggestions channel', { channel: ideas })).text;
-      expect(refused).toContain("I'm missing Create Public Threads there. Allow that, or set `threads` to false.");
+      expect(refused).toBe(`✕ I can't open threads in ${ideas}. Allow Create Public Threads there, or set \`threads\` to false.`);
       expect((await bot.command(mia, 'config suggestions show')).text).toContain('**Channel** off');
       expect((await bot.command(mia, 'config suggestions channel', { channel: ideas, threads: false })).text).toContain(`Suggestions go to ${ideas}.`);
 

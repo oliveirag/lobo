@@ -29,9 +29,11 @@ export default configSection({
     if (sub === 'channel') {
       const channel = interaction.options.getChannel('channel', true, [ChannelType.GuildText]);
       const threads = interaction.options.getBoolean('threads') ?? true;
-      const cantPost = whyNot(channel, EDIT_PERMISSIONS);
-      const problem = threads ? whyNot(channel, [...EDIT_PERMISSIONS, 'CreatePublicThreads']) : cantPost;
-      if (problem) throw new UserError(cantPost ? problem : `${problem} Allow that, or set \`threads\` to false.`);
+      const problem = whyNot(channel, threads ? [...EDIT_PERMISSIONS, 'CreatePublicThreads'] : EDIT_PERMISSIONS);
+      if (problem && !whyNot(channel, EDIT_PERMISSIONS)) {
+        throw new UserError(`I can't open threads in ${channel}. Allow Create Public Threads there, or set \`threads\` to false.`);
+      }
+      if (problem) throw new UserError(problem);
       await prisma.suggestionSettings.upsert({
         where: { guildId },
         create: { guildId, channelId: channel.id, threads },

@@ -30,10 +30,11 @@ export function normalizeGithubLogin(raw: string): string {
 /** An email to look up, or an accountId pasted straight from a Jira profile URL. */
 export function parseJiraIdentity(raw: string): { jiraEmail: string } | { jiraAccountId: string } {
   const text = unwrap(raw);
-  const email = text.replace(/^mailto:/i, '');
+  // An accent can be a character of its own, and then Jira wouldn't find the email.
+  const email = text.replace(/^mailto:/i, '').normalize('NFC');
   if (EMAIL.test(email)) return { jiraEmail: email.toLowerCase() };
   // Not from inside a Markdown link.
-  const id = text.replace(/^[^\s[\]()]*\/people\//, '').replace(/[/?#].*$/, '');
+  const id = text.replace(/^[^[\]()]*\/people\//, '').replace(/[/?#].*$/, '');
   if (ACCOUNT_ID.test(id)) return { jiraAccountId: id };
   throw new UserError('Use the email you log into Jira with, or your Jira profile link.');
 }

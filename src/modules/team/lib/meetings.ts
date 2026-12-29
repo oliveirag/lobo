@@ -69,7 +69,7 @@ export async function createMeeting(input: MeetingInput, now = new Date()): Prom
   if (input.durationMin < 5 || input.durationMin > 600) throw new UserError('Length has to be 5 to 600 minutes.');
   return prisma.$transaction(async (tx) => {
     const meeting = await tx.sdMeeting.create({
-      data: { ...input, title, location: input.location?.trim().slice(0, 100) || null },
+      data: { ...input, title, location: input.location?.trim().slice(0, 100) || null, createdAt: now },
     });
     await scheduleMeetingJobs(meeting, now, tx);
     return meeting;
@@ -224,6 +224,13 @@ function nextDate(meeting: SdMeeting, timeZone: string, now: Date): Date {
   return startsAt;
 }
 
+/** Whether the copy for that date was cancelled, which ends the series. */
+async function isEnded({ guildId, title, startsAt }: SdMeeting, next: Date): Promise<boolean> {
+  // lobo only makes a copy once the meeting started. One from before that is another meeting with the same name.
+  const copies = { guildId, title, startsAt: next, weekly: true, createdAt: { gte: startsAt }, cancelledAt: { not: null } };
+  return (await prisma.sdMeeting.count({ where: copies })) > 0;
+}
+
 /**
  * Keeps a weekly meeting going without a post, by trying again on its next date. `wakeWeekly` brings that forward once
  * Team tools is back on. Safe to repeat.
@@ -233,6 +240,7 @@ export async function parkWeekly(meetingId: number, timeZone: string, now = new 
   if (!meeting?.weekly || meeting.cancelledAt) return;
   const { guildId } = meeting;
   const runAt = nextDate(meeting, timeZone, now);
+  if (await isEnded(meeting, runAt)) return;
   const next: NextPayload = { meetingId };
   const payload = JSON.stringify(next);
   const parked = await prisma.job.findFirst({ where: { type: JOBS.meetingNext, guildId, runAt, payload, status: 'pending' } });
@@ -267,12 +275,11 @@ export async function rollWeekly(
   const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
   if (!meeting?.weekly || meeting.cancelledAt) return null;
   const startsAt = nextDate(meeting, timeZone, now);
-  const copy = { guildId: meeting.guildId, title: meeting.title, startsAt };
-  let next = await prisma.sdMeeting.findFirst({ where: { ...copy, cancelledAt: null } });
+  let next = await prisma.sdMeeting.findFirst({
+    where: { guildId: meeting.guildId, title: meeting.title, startsAt, cancelledAt: null },
+  });
   if (!next) {
-    // A copy only exists once this meeting started, so cancelling it since then ended the series.
-    const ended = await prisma.sdMeeting.count({ where: { ...copy, weekly: true, cancelledAt: { gte: meeting.startsAt } } });
-    if (ended > 0) return null;
+    if (await isEnded(meeting, startsAt)) return null;
     next = await createMeeting(
       {
         guildId: meeting.guildId,

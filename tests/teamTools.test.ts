@@ -371,7 +371,7 @@ describe('Team tools turned off for a while', () => {
     expect([texts(a).length, events(a)]).toEqual([2, 0]);
   });
 
-  it("ends a series when next week's copy is cancelled before lobo could post it", async () => {
+  it.each([false, true])("ends a series when next week's copy is cancelled before lobo could post it (turned off then: %s)", async (off) => {
     await weekly(a);
     await goTo(8, '19:55'); // Past the reminders, which would fail too.
     a.channel('general').failWith = new Error('Discord is down');
@@ -385,8 +385,26 @@ describe('Team tools turned off for a while', () => {
 
     // The scheduler tries a failed job again a minute later. Here it only gets one try.
     await prisma.job.updateMany({ where: { status: 'failed' }, data: { status: 'pending' } });
-    for (const day of [9, 15, 22]) await goTo(day);
+    if (off) await turn(a, false);
+    for (const day of [9, 16]) await goTo(day);
+    if (off) await turn(a, true);
+    for (const day of [17, 22]) await goTo(day);
     expect([posted(a), events(a)]).toEqual([[8], 1]);
+  });
+
+  it('goes on when only a duplicate made by mistake is cancelled', async () => {
+    await weekly(a);
+    await run(a, 'meeting create', { title: 'Sync', date: '2030-01-15', time: '3pm', weekly: true });
+    const [, id] = /Meeting #(\d+)/.exec(texts(a).at(-1)!)!;
+    await turn(a, false);
+    await goTo(8);
+    await goTo(9);
+    await turn(a, true);
+    await run(a, 'meeting cancel', { id: Number(id) });
+    await goTo(9);
+    await goTo(15);
+    // The duplicate's cancelled post is still there.
+    expect(posted(a)).toEqual([8, 15, 15, 22]);
   });
 
   it('closes a standup without its summary', async () => {
@@ -469,6 +487,8 @@ describe('/team link', () => {
     ['ana_b.c-d@mail.acme.co.uk', 'ana\\_b.c-d\\@mail.acme.co.uk'],
     ["o'neil@acme.com", "o'neil\\@acme.com"],
     ['josé@müller.de', 'josé\\@müller.de'],
+    // The same letters, written the way some Macs do.
+    ['josé@müller.de'.normalize('NFD'), 'josé\\@müller.de'],
     ['<ana@acme.com>', 'ana\\@acme.com'],
     ['mailto:ana@acme.com', 'ana\\@acme.com'],
   ])('takes the email %j', async (jira, shown) => {
@@ -480,6 +500,7 @@ describe('/team link', () => {
     ACCOUNT,
     `https://acme.atlassian.net/jira/people/${ACCOUNT}`,
     `<https://acme.atlassian.net/jira/people/${ACCOUNT}>`,
+    `my profile: https://acme.atlassian.net/jira/people/${ACCOUNT}`,
     `https://acme.atlassian.net/jira/people/${ACCOUNT}?ref=ana@acme.com`,
   ])('takes the Jira profile %j', async (jira) => {
     await bot.command(manager(a), 'team link', { jira });
