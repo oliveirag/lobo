@@ -188,13 +188,50 @@ describe('Scheduler', () => {
     expect(await run).toBe(22);
   });
 
+  it('blames a job that keeps crashing lobo, not the ones of other servers that ran at the same time', async () => {
+    const survived: unknown[] = [];
+    let crash: () => void = () => {};
+    // A crash: the job never ends, and the process that ran it is gone.
+    const handler: JobHandler = {
+      type: 'test.job',
+      run: async (payload) => {
+        if (payload !== 'crashes') return void survived.push(payload);
+        crash();
+        await new Promise(() => {});
+      },
+    };
+    const guilty = await scheduleJob('test.job', secondsFrom(-9), 'crashes', 'g0');
+    // All ten were running at the first crash.
+    for (let i = 1; i < 10; i++) await scheduleJob('test.job', secondsFrom(-9), i, `g${i}`);
+    await prisma.job.updateMany({ data: { status: 'running', attempts: 1 } });
+    await scheduleJob('test.job', secondsFrom(-9), 10, 'g10');
+
+    const start = () => new Scheduler({ handlers: [handler], log: silentLog(), now: () => base, client });
+    for (let i = 0; i < 2; i++) {
+      const crashed = new Promise<void>((resolve) => (crash = resolve));
+      const scheduler = start();
+      await scheduler.recoverStale();
+      void scheduler.tick();
+      await crashed;
+      expect(await prisma.job.count({ where: { status: 'running' } })).toBe(1);
+    }
+    const last = start();
+    expect(await last.recoverStale()).toEqual({ requeued: 0, failed: 1 });
+    await last.tick();
+    expect(survived.sort((x, y) => Number(x) - Number(y))).toEqual([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
+    expect(await prisma.job.findMany({ where: { NOT: { status: 'done' } }, select: { id: true, status: true } })).toEqual([{ id: guilty, status: 'failed' }]);
+  });
+
   it('leaves what is still waiting pending when it stops', async () => {
     const { handler, started, release } = gated();
     for (const n of [1, 2, 3]) await scheduleJob('test.slow', secondsFrom(-4 + n), n, 'g1');
     const scheduler = new Scheduler({ handlers: [handler], log: silentLog(), intervalMs: 10, client });
     scheduler.start();
     await vi.waitFor(() => expect(started).toEqual([1]));
-    const stopping = scheduler.stop();
+    let stopped = false;
+    const stopping = scheduler.stop().then(() => (stopped = true));
+    expect(await statuses()).toEqual(['running', 'pending', 'pending']);
+    expect(stopped).toBe(false);
     release();
     await stopping;
     expect(started).toEqual([1]);
