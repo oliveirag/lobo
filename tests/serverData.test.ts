@@ -101,7 +101,12 @@ async function fillEveryTable(server: FakeServer): Promise<void> {
     if (done.has(table.name)) return;
     done.add(table.name);
     const row: Row = {};
-    for (const { name, type } of table.columns) row[name] = /INT|DATETIME|BOOL/i.test(type) ? ++made + 1_000_000 : `made ${++made}`;
+    for (const { name, type } of table.columns) {
+      made++;
+      // New enough that lobo doesn't delete the row for its age.
+      if (/DATETIME/i.test(type)) row[name] = Date.now() + made;
+      else row[name] = /INT|BOOL/i.test(type) ? made + 1_000_000 : `made ${made}`;
+    }
     if ('guildId' in row) row.guildId = server.id;
     for (const parent of table.parents) {
       await fill(tables.find((t) => t.name === parent.table)!);

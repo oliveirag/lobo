@@ -1,6 +1,7 @@
-import type { Prisma } from '@prisma/client';
+import type { Job, Prisma } from '@prisma/client';
 import type { Client } from 'discord.js';
 import { prisma } from '../db.js';
+import { FairQueue } from './fairQueue.js';
 import type { Logger } from './log.js';
 import { removedServers } from './serverData.js';
 import type { JobHandler } from './types.js';
@@ -38,18 +39,31 @@ export interface SchedulerOptions {
   serverIds?: () => Iterable<string>;
   intervalMs?: number;
   maxAttempts?: number;
+  /** The most jobs of one server that a run picks up. */
   batchSize?: number;
   now?: () => Date;
   jobTimeoutMs?: number;
 }
 
 const RETRY_STEP_MS = 60_000;
+const OLDEST_FIRST = [{ runAt: 'asc' }, { id: 'asc' }] satisfies Prisma.JobOrderByWithRelationInput[];
+
+/**
+ * How many servers can have a job running at the same time. A job can take up to a minute, so with this many slow servers
+ * the next one waits about a minute for its turn.
+ */
+const SERVERS_AT_ONCE = 10;
 
 export class Scheduler {
   private readonly handlers = new Map<string, JobHandler>();
+  private readonly queue = new FairQueue(SERVERS_AT_ONCE);
   private timer: NodeJS.Timeout | null = null;
-  private ticking = false;
-  private current: Promise<number> | null = null;
+  private pickingUp = false;
+  private stopping = false;
+  /** The jobs that were running when the process died, until they had their turn. */
+  private interrupted: number[] = [];
+  /** Runs that still have jobs waiting or running. */
+  private readonly ticks = new Set<Promise<unknown>>();
 
   constructor(private readonly opts: SchedulerOptions) {
     for (const handler of opts.handlers) {
@@ -63,10 +77,20 @@ export class Scheduler {
   }
 
   /**
-   * Jobs marked running when the process died never finished. Re-queue them, unless they already
-   * used every attempt (a job that keeps crashing the process would otherwise loop forever).
+   * Jobs marked running when the process died never finished, so they run again. The next run starts with them, one by one.
+   * If a job was alone, the crash counts as its attempt, and after the last one it's failed: otherwise a job that keeps
+   * crashing the process would do so forever. If several were running, any of them could be to blame, so it counts for none.
    */
   async recoverStale(): Promise<{ requeued: number; failed: number }> {
+    const running = await prisma.job.findMany({ where: { status: 'running' }, select: { id: true } });
+    this.interrupted = running.map((job) => job.id);
+    if (running.length > 1) {
+      const { count } = await prisma.job.updateMany({
+        where: { status: 'running' },
+        data: { status: 'pending', attempts: { decrement: 1 } },
+      });
+      return { requeued: count, failed: 0 };
+    }
     const failed = await prisma.job.updateMany({
       where: { status: 'running', attempts: { gte: this.opts.maxAttempts ?? 3 } },
       data: { status: 'failed', lastError: 'Interrupted by a restart too many times' },
@@ -75,40 +99,86 @@ export class Scheduler {
     return { requeued: requeued.count, failed: failed.count };
   }
 
-  /** Runs due jobs once. Returns how many were attempted. */
+  /**
+   * Runs due jobs once. Returns how many were attempted. Another run can start before this one is done, and picks up the jobs
+   * of servers that have none left from before.
+   */
   async tick(): Promise<number> {
-    if (this.ticking) return 0;
-    this.ticking = true;
+    if (this.pickingUp) return 0;
+    this.pickingUp = true;
+    let recovered: number;
+    let attempts: Promise<boolean>[];
     try {
-      const registeredTypes = [...this.handlers.keys()].flatMap((type) => [type, `${MISSED}${type}`]);
-      if (registeredTypes.length === 0) return 0;
-      const removed = await removedServers();
-      const here = this.opts.serverIds && { in: [...this.opts.serverIds()] };
-      const due = await prisma.job.findMany({
-        where: {
-          status: 'pending',
-          runAt: { lte: this.now() },
-          type: { in: registeredTypes },
-          OR: [{ guildId: null }, { guildId: { notIn: removed, ...here } }],
-        },
-        orderBy: { runAt: 'asc' },
-        take: this.opts.batchSize ?? 50,
-      });
-      let attempted = 0;
-      for (const job of due) {
-        // The jobs before this one can take minutes, and the server may have removed lobo since.
-        if (job.guildId && this.opts.serverIds && ![...this.opts.serverIds()].includes(job.guildId)) continue;
-        const claimed = await prisma.job.updateMany({
-          where: { id: job.id, type: job.type, status: 'pending' },
-          data: { status: 'running', attempts: { increment: 1 } },
-        });
-        if (claimed.count === 0) continue;
-        await this.execute(job.id, job.type, job.payload, job.guildId, job.attempts + 1);
-        attempted++;
-      }
-      return attempted;
+      recovered = await this.runInterrupted();
+      attempts = await this.pickUp();
     } finally {
-      this.ticking = false;
+      this.pickingUp = false;
+    }
+    return recovered + (await Promise.all(attempts)).filter(Boolean).length;
+  }
+
+  /** Runs the jobs of `interrupted` one by one, before any other job starts. Returns how many were attempted. */
+  private async runInterrupted(): Promise<number> {
+    if (this.interrupted.length === 0) return 0;
+    const where = { ...(await this.due()), id: { in: this.interrupted } };
+    const jobs = await prisma.job.findMany({ where, orderBy: OLDEST_FIRST });
+    this.interrupted = [];
+    let attempted = 0;
+    for (const job of jobs) {
+      if (await this.attempt(job)) attempted++;
+    }
+    return attempted;
+  }
+
+  /** The jobs that can run now. */
+  private async due(): Promise<Prisma.JobWhereInput> {
+    const removed = await removedServers();
+    const here = this.opts.serverIds && { in: [...this.opts.serverIds()] };
+    return {
+      status: 'pending',
+      runAt: { lte: this.now() },
+      type: { in: [...this.handlers.keys()].flatMap((type) => [type, `${MISSED}${type}`]) },
+      OR: [{ guildId: null }, { guildId: { notIn: removed, ...here } }],
+    };
+  }
+
+  /** Puts the oldest due jobs of each server in its line. */
+  private async pickUp(): Promise<Promise<boolean>[]> {
+    if (this.handlers.size === 0) return [];
+    const due = await this.due();
+    const attempts: Promise<boolean>[] = [];
+    for (const { guildId } of await prisma.job.groupBy({ by: ['guildId'], where: due })) {
+      if (!this.queue.isIdle(guildId)) continue;
+      try {
+        const jobs = await prisma.job.findMany({
+          where: { ...due, guildId },
+          orderBy: OLDEST_FIRST,
+          take: this.opts.batchSize ?? 50,
+        });
+        attempts.push(...jobs.map((job) => this.queue.add(guildId, () => this.attempt(job))));
+      } catch (error) {
+        this.opts.log.error(`picking up the jobs of server ${guildId} failed`, error);
+      }
+    }
+    return attempts;
+  }
+
+  /** Runs a job when its turn comes, unless it can't run anymore. Returns whether it did. */
+  private async attempt(job: Job): Promise<boolean> {
+    if (this.stopping) return false;
+    // The jobs before this one can take minutes, and the server may have removed lobo since.
+    if (job.guildId && this.opts.serverIds && ![...this.opts.serverIds()].includes(job.guildId)) return false;
+    try {
+      const claimed = await prisma.job.updateMany({
+        where: { id: job.id, type: job.type, status: 'pending' },
+        data: { status: 'running', attempts: { increment: 1 } },
+      });
+      if (claimed.count === 0) return false;
+      await this.execute(job.id, job.type, job.payload, job.guildId, job.attempts + 1);
+      return true;
+    } catch (error) {
+      this.opts.log.error(`job ${job.id} (${job.type}) could not be updated`, error);
+      return false;
     }
   }
 
@@ -116,7 +186,7 @@ export class Scheduler {
     const missed = type.startsWith(MISSED);
     const handler = this.handlers.get(missed ? type.slice(MISSED.length) : type);
     if (!handler) {
-      // tick() only selects jobs whose type has a registered handler, so this shouldn't happen.
+      // due() only selects jobs whose type has a registered handler, so this shouldn't happen.
       this.opts.log.error(`job ${id}: no handler for ${type}`, new Error(`No handler for job type ${type}`));
       return;
     }
@@ -153,22 +223,17 @@ export class Scheduler {
   start(): void {
     if (this.timer) return;
     this.timer = setInterval(() => {
-      if (this.current) return;
-      const promise = this.tick().catch((error) => {
-        this.opts.log.error('scheduler tick failed', error);
-        return 0;
-      });
-      this.current = promise;
-      void promise.finally(() => {
-        this.current = null;
-      });
+      const tick = this.tick().catch((error) => this.opts.log.error('scheduler tick failed', error));
+      this.ticks.add(tick);
+      void tick.finally(() => this.ticks.delete(tick));
     }, this.opts.intervalMs ?? 15_000);
   }
 
-  /** Clears the interval, then waits for any in-flight tick so shutdown doesn't race it. */
+  /** Clears the interval, then waits for the jobs that are running, so shutdown doesn't race them. The rest stay pending. */
   async stop(): Promise<void> {
+    this.stopping = true;
     if (this.timer) clearInterval(this.timer);
     this.timer = null;
-    if (this.current) await this.current.catch(() => {});
+    await Promise.all(this.ticks);
   }
 }

@@ -6,7 +6,7 @@ import { RateLimit } from '../../../core/rateLimit.js';
 import { sha256 } from '../../../core/secrets.js';
 import type { HttpDeps } from '../../../core/types.js';
 import { findConnection, signingSecret } from './connections.js';
-import { ingest, type Delivery } from './ingest.js';
+import { ingest, LineTooLong, type Delivery } from './ingest.js';
 import { verifySignature } from './signature.js';
 import type { FeedSource, NormalizedEvent } from './types.js';
 
@@ -33,9 +33,22 @@ const REQUESTS_PER_MINUTE = 300;
 /** Reading a big body holds up every other server, so there's a limit on the total too. Most deliveries are under 50 KB. */
 const BYTES_PER_MINUTE = 30 * 1024 * 1024;
 
+const TOO_MANY = 'Too many requests';
+
 function header(request: FastifyRequest, name: string): string | undefined {
   const value = request.headers[name];
   return Array.isArray(value) ? value[0] : value;
+}
+
+/** What lobo needs of a body, or 'invalid' if it isn't JSON. */
+function read(spec: WebhookSpec, request: FastifyRequest, body: Buffer): NormalizedEvent[] | null | 'invalid' {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return 'invalid';
+  }
+  return spec.normalize(payload, request);
 }
 
 /** Reads and stores a delivery whose signature was already checked. */
@@ -51,20 +64,16 @@ async function store(
   if (!delivery) return reply.code(400).send({ error: `Missing ${spec.deliveryHeader}` });
   if (delivery.length > MAX_DELIVERY_ID) return reply.code(400).send({ error: `${spec.deliveryHeader} is too long` });
 
-  let payload: unknown;
-  try {
-    payload = JSON.parse(body.toString('utf8'));
-  } catch {
-    return reply.code(400).send({ error: 'Invalid JSON' });
-  }
-
-  const events = spec.normalize(payload, request);
+  // Read in a function of its own, so the parsed body, which can take 20 times its size, isn't kept while the delivery waits.
+  const events = read(spec, request, body);
+  if (events === 'invalid') return reply.code(400).send({ error: 'Invalid JSON' });
   if (events === null) return reply.code(200).send({ ok: true });
 
   try {
     const result = await ingest({ id: `${spec.source}:${delivery}`, ...from }, events);
     return reply.code(result.duplicate ? 200 : 202).send(result);
   } catch (error) {
+    if (error instanceof LineTooLong) return reply.code(429).send({ error: TOO_MANY });
     log.error(`${spec.source} webhook ${delivery} failed`, error);
     return reply.code(500).send({ error: 'Could not store the event' });
   }
@@ -92,7 +101,7 @@ export function privateWebhook(app: FastifyInstance, spec: WebhookSpec, { env, l
   // The one answer for anyone who hasn't proven they hold the secret, so it says nothing about the address.
   const refuse = (reply: FastifyReply) =>
     reply.code(401).header('connection', 'close').send({ error: 'Unknown address or wrong secret' });
-  const tooMany = Object.assign(new Error('Too many requests'), { statusCode: 429 });
+  const tooMany = Object.assign(new Error(TOO_MANY), { statusCode: 429 });
 
   acceptRaw(app, BODY_LIMIT);
   app.setErrorHandler<Error & { statusCode?: number; code?: string }>((error, _request, reply) => {

@@ -434,19 +434,19 @@ describe('scheduled posts and reminders after a removal', () => {
     expect(cy.roleNames).toEqual([]);
   });
 
-  it('stop even when the removal comes while lobo is busy with another server', async () => {
+  it('stop even when the removal comes while they wait for their turn', async () => {
     const zoe = a.member('zoe');
     b.member(zoe.user);
-    await run(b, 'remind set', { when: '1h', about: 'tea' });
+    await run(a, 'remind set', { when: '1h', about: 'tea' });
     await run(a, 'remind set', { when: '61m', about: 'cake', dm: true }, zoe);
-    const channel = b.channel('general');
+    const channel = a.channel('general');
     const send = channel.send.bind(channel);
     channel.send = async (payload) => {
       await bot.removedFrom(a);
       return send(payload);
     };
     await bot.runDueJobs(at(2 * HOUR));
-    expect(texts(b).at(-1)).toContain('tea');
+    expect(texts(a).at(-1)).toContain('tea');
     expect(zoe.user.dms).toEqual([]);
   });
 
