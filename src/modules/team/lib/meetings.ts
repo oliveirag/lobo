@@ -236,8 +236,7 @@ async function nextJobs({ id, guildId }: SdMeeting, db: Prisma.TransactionClient
 }
 
 /** Whether a copy is still waiting for its post. Once it's posted or started, its own job keeps the meeting going. */
-const needsPost = (copy: SdMeeting | null, now: Date): copy is SdMeeting =>
-  copy !== null && !copy.cancelledAt && !copy.messageId && copy.startsAt > now;
+const needsPost = (copy: SdMeeting, now: Date): boolean => !copy.cancelledAt && !copy.messageId && copy.startsAt > now;
 
 /**
  * Keeps a weekly meeting going without a post, by trying again on its next date. `wakeWeekly` brings that forward once
@@ -247,7 +246,10 @@ export async function parkWeekly(meetingId: number, timeZone: string, now = new 
   const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
   if (!meeting?.weekly || meeting.cancelledAt) return;
   const { jobs, copyId } = await nextJobs(meeting);
-  if (copyId !== undefined && !needsPost(await prisma.sdMeeting.findUnique({ where: { id: copyId } }), now)) return;
+  if (copyId !== undefined) {
+    const copy = await prisma.sdMeeting.findUnique({ where: { id: copyId } });
+    if (!copy || !needsPost(copy, now)) return;
+  }
   const runAt = nextDate(meeting, timeZone, now);
   if (jobs.some((job) => job.status === 'pending' && job.runAt.getTime() === runAt.getTime())) return;
   const next: NextPayload = { meetingId, copyId };
@@ -293,6 +295,6 @@ export async function rollWeekly(
     }
     return made;
   });
-  if (!needsPost(copy, now)) return copy;
+  if (!copy || !needsPost(copy, now)) return copy;
   return (await publishMeeting(client, copy)) ?? copy;
 }
