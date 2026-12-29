@@ -631,7 +631,7 @@ describe('/team link', () => {
       expect(text).toContain('I kept the Jira account');
     });
 
-    it('never erases an account that is linked at the same moment', async () => {
+    it('never mixes up two links for the same person at the same moment', async () => {
       const ana = a.member('ana');
       // The profile link goes out right before the first query of the other command, then the second, and so on.
       for (let query = 1; ; query++) {
@@ -645,11 +645,13 @@ describe('/team link', () => {
         await bot.command(ana, 'team link', { jira: 'typo@acme.com' });
         step.before = null;
         if (!other) {
+          // Enough to have been there for each part of the lookup and the save.
           expect(query).toBeGreaterThan(4);
           break;
         }
         await other;
-        expect([query, await list()]).toEqual([query, expect.stringContaining(`<@${ana.id}> · no GitHub · Jira ✓`)]);
+        const saved = await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } });
+        expect([query, saved]).toEqual([query, [{ jiraAccountId: ACCOUNT, jiraEmail: null }]]);
         await bot.command(ana, 'team unlink');
       }
     });

@@ -107,7 +107,8 @@ export default command({
 
     const member = await linkMember(guildId, target.id, patch);
     const kept = problem !== null && member.jiraAccountId !== null;
-    const lines = [`${kept && !github ? 'Nothing changed.' : 'Linked.'} ${describeMember(member)}`];
+    const unchanged = kept && !github;
+    const lines = [`${unchanged ? 'Nothing changed.' : 'Linked.'} ${describeMember(member)}`];
     if (problem) {
       const whose = target.id === interaction.user.id ? 'your' : 'their';
       const next = kept
@@ -115,7 +116,7 @@ export default command({
         : `To count ${whose} Jira work now, paste ${whose} Jira profile link in \`jira\` instead.`;
       lines.push(`${problem} ${next}`);
     }
-    const embed = (kept && !github ? err : ok)(lines.join('\n'));
+    const embed = (unchanged ? err : ok)(lines.join('\n'));
     if (interaction.deferred) {
       await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
     } else {
