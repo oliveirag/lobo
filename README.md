@@ -37,8 +37,9 @@ Run `/setup`. It needs Manage Server, and only you see it. Run it again whenever
 3. Automod does nothing until you turn on a rule with `/config automod rule`, and new members get no role until you add one with
    `/config roles autorole-add`.
 
-To stop something, untick it. lobo remembers its settings for when you turn it back on. Weekly meetings keep coming back, so cancel
-those first with `/meeting cancel`. Everything else is in `/config`, and `/config view` shows how what's on is set up.
+To stop something, untick it. lobo remembers its settings for when you turn it back on. Weekly meetings then go on with their next
+date, so to end one for good, use `/meeting cancel` before you turn Team tools off. Everything else is in `/config`, and
+`/config view` shows how what's on is set up.
 
 ### When you remove lobo
 

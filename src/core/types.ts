@@ -77,6 +77,8 @@ export interface ModuleMeta {
   alwaysOn?: boolean;
   /** Off until a server turns it on. */
   startsOff?: boolean;
+  /** Runs right after a server turns it on, or turns on again what was on already. */
+  turnedOn?(guildId: string): Promise<void>;
 }
 
 /** A module's `/config <module>` subcommand group. Lives in `src/modules/<name>/config.ts`. */

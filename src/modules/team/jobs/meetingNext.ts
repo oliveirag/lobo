@@ -1,6 +1,8 @@
 import { z } from 'zod';
 import { job } from '../../../core/define.js';
-import { rollWeekly } from '../lib/meetings.js';
+import { isModuleEnabled } from '../../../core/guildConfig.js';
+import team from '../index.js';
+import { parkWeekly, rollWeekly, wakeWeekly } from '../lib/meetings.js';
 import { JOBS } from '../lib/schedule.js';
 import { getSettings } from '../lib/settings.js';
 
@@ -14,6 +16,12 @@ export default job({
     const { meetingId } = payloadSchema.parse(payload);
     if (!guildId) return;
     const { timezone } = await getSettings(guildId);
-    await rollWeekly(client, meetingId, timezone);
+    if (await isModuleEnabled(guildId, team)) {
+      await rollWeekly(client, meetingId, timezone);
+      return;
+    }
+    await parkWeekly(meetingId, timezone);
+    // Someone may have turned Team tools on just before this was parked.
+    if (await isModuleEnabled(guildId, team)) await wakeWeekly(guildId);
   },
 });

@@ -99,7 +99,7 @@ export default command({
     await interaction.deferReply({ flags: MessageFlags.Ephemeral });
     const published = await publishMeeting(interaction.client, meeting);
     if (!published) throw new UserError(`Saved as #${meeting.id}, but I couldn't post in ${channel}.`);
-    const event = published.eventId ? '' : ' No Discord event, since I need Manage Events for that.';
+    const event = published.eventId ? '' : ' No Discord event. Check that I have Create Events.';
     await interaction.editReply({
       embeds: [ok(`**${meeting.title}** is on for ${stamp(meeting.startsAt, 'f')} in ${channel}.${event}`)],
     });

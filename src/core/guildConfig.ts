@@ -45,6 +45,12 @@ export async function setModuleEnabled(guildId: string, module: string, enabled:
   await cache.get(guildId)?.then((choices) => choices.set(module, enabled), () => {});
 }
 
+/** Saves what a manager chose, and lets the module pick up what waited while it was off. */
+export async function chooseModule(guildId: string, module: ModuleMeta, enabled: boolean): Promise<void> {
+  await setModuleEnabled(guildId, module.name, enabled);
+  if (enabled) await module.turnedOn?.(guildId);
+}
+
 export function forgetModuleChoices(guildId: string): void {
   cache.delete(guildId);
 }

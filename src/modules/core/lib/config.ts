@@ -6,7 +6,7 @@ import {
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
 import { UserError, moduleOff } from '../../../core/errors.js';
-import { setModuleEnabled } from '../../../core/guildConfig.js';
+import { chooseModule } from '../../../core/guildConfig.js';
 import type { CommandContext, LoadedModule, ModuleMeta, Registry } from '../../../core/types.js';
 
 // Built-in /config subcommands. A module with one of these names can't have a section.
@@ -56,7 +56,7 @@ export async function toggleModule(registry: Registry, guildId: string, name: st
     throw new UserError(`No module called ${name}. Options: ${options.join(', ') || 'none'}.`);
   }
   if (mod.meta.alwaysOn) throw new UserError(`${name} can't be turned off.`);
-  await setModuleEnabled(guildId, name, enabled);
+  await chooseModule(guildId, mod.meta, enabled);
 }
 
 export async function runConfigSection(

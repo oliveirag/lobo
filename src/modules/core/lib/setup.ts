@@ -11,10 +11,10 @@ import {
   type Guild,
   type GuildBasedChannel,
   type MessageActionRowComponentBuilder,
-  type PermissionsString,
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
-import { getDisabledModules, isModuleEnabled, setModuleEnabled } from '../../../core/guildConfig.js';
+import { chooseModule, getDisabledModules, isModuleEnabled } from '../../../core/guildConfig.js';
+import { list, whyNot } from '../../../core/post.js';
 import type { LoadedModule, Registry, SetupChannel } from '../../../core/types.js';
 import type { Env } from '../../../env.js';
 
@@ -42,9 +42,6 @@ export interface Visit {
 const row = (...components: MessageActionRowComponentBuilder[]): Row =>
   new ActionRowBuilder<MessageActionRowComponentBuilder>().addComponents(components);
 
-const list = (items: string[]): string =>
-  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
-
 const titleOf = ({ meta }: LoadedModule): string => meta.title ?? meta.name;
 const aboutOf = ({ meta, setup }: LoadedModule): string => setup?.about ?? meta.description;
 const hasScreen = ({ setup }: LoadedModule): boolean => Boolean(setup?.channel ?? setup?.more);
@@ -55,15 +52,6 @@ function features(registry: Registry): LoadedModule[] {
   return registry.modules
     .filter((m) => !m.meta.alwaysOn)
     .sort((x, y) => rank(x) - rank(y) || titleOf(x).localeCompare(titleOf(y)));
-}
-
-/** "ViewChannel" is "View Channel" in Discord's settings. */
-const readable = (permission: string): string => permission.replace(/(?<=[a-z])(?=[A-Z])/g, ' ');
-
-/** Why lobo can't post in a channel, or null if he can. */
-function whyNot(channel: GuildBasedChannel, needed: PermissionsString[]): string | null {
-  const missing = channel.permissionsFor(channel.client.user)?.missing(needed) ?? needed;
-  return missing.length > 0 ? `✕ I can't post in ${channel}. I'm missing ${list(missing.map(readable))} there.` : null;
 }
 
 /** Where it posts now, and what's wrong with those channels. */
@@ -77,7 +65,10 @@ async function channelStatus({ what, current, permissions }: SetupChannel, guild
   const working = channels.filter((c) => !whyNot(c, needed));
   const lines = [
     ...(working.length > 0 ? [`${what} post in ${list(working.map(String))}.`] : []),
-    ...channels.flatMap((c) => whyNot(c, needed) ?? []),
+    ...channels.flatMap((c) => {
+      const problem = whyNot(c, needed);
+      return problem ? [`✕ ${problem}`] : [];
+    }),
     ...(channels.length < saved.length ? ['✕ Another channel they used is gone.'] : []),
   ];
   return { ids: channels.map((c) => c.id), text: lines.join(' ') };
@@ -121,7 +112,7 @@ export async function mainScreen({ registry, guild }: Visit, note?: string): Pro
 export async function chooseFeatures({ registry, guild }: Visit, shown: ReadonlySet<string>, picked: ReadonlySet<string>): Promise<void> {
   for (const { meta } of features(registry)) {
     const wanted = picked.has(meta.name);
-    if (shown.has(meta.name) !== wanted) await setModuleEnabled(guild.id, meta.name, wanted);
+    if (shown.has(meta.name) !== wanted) await chooseModule(guild.id, meta, wanted);
   }
 }
 
@@ -181,7 +172,7 @@ export async function chooseChannel(visit: Visit, name: string, channelId: strin
   const channel = guild.channels.cache.get(channelId);
   const found = channel && setting.types.includes(channel.type) ? await lookUp(guild, channel) : 'gone';
   const problem = channel && found !== 'gone' ? whyNot(channel, await setting.permissions(guild.id)) : null;
-  if (problem) return featureScreen(visit, name, `${problem} Fix that, then pick it again. Nothing changed.`);
+  if (problem) return featureScreen(visit, name, `✕ ${problem} Fix that, then pick it again. Nothing changed.`);
   if (!channel || found !== 'here') return featureScreen(visit, name, "✕ I can't find that channel here. Pick another one.");
   await setting.choose(guild.client, guild.id, channel.id);
   return featureScreen(visit, name, `✓ ${setting.what} now post in ${channel}.`);
