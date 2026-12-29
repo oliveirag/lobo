@@ -35,6 +35,16 @@ async function duePosts(server: FakeServer, titles: string[]) {
 const numbered = (name: string, count: number) => Array.from({ length: count }, (_, i) => `${name} ${i + 1}.`);
 const titles = (channel: FakeChannel) => channel.sent.map((m) => /(Alpha|Beta) \d+\./.exec(m.text)?.[0]);
 
+/** The titles of the events lobo stored, in that order. */
+const stored = async () => (await prisma.feedEvent.findMany({ orderBy: { id: 'asc' } })).map((e) => e.title);
+
+const mergedPr = (title: string) => ({
+  action: 'closed',
+  repository: { full_name: 'o/r' },
+  sender: { login: 'ana' },
+  pull_request: { number: 7, title, html_url: 'https://github.com/o/r/pull/7', merged: true, base: { ref: 'main' }, user: { login: 'ana' } },
+});
+
 describe('due jobs of several servers', () => {
   it("runs another server's job in the first run, however many a server has waiting", async () => {
     await duePosts(a, numbered('Alpha', 1000));
@@ -66,4 +76,43 @@ describe('due jobs of several servers', () => {
     expect(titles(slow)).toEqual(numbered('Alpha', 3));
     expect(titles(other)).toEqual(numbered('Beta', 3));
   });
+});
+
+describe('deliveries of several servers that wait at the same time', () => {
+  it("takes another server's next, however many a server has waiting, and keeps each server's own order", async () => {
+    const [hookA, hookB] = [await bot.followRepo(manager(a), 'o/r', a.channel('dev')), await bot.followRepo(manager(b), 'o/r', b.channel('dev'))];
+    const names = numbered('Alpha', 40);
+    const answers = await Promise.all([
+      ...names.map((name) => bot.github(hookA, 'pull_request', mergedPr(name))),
+      bot.github(hookB, 'pull_request', mergedPr('Beta 1.')),
+    ]);
+    expect(new Set(answers.map((res) => res.statusCode))).toEqual(new Set([202]));
+    const order = (await stored()).map((title) => /(Alpha|Beta) \d+\./.exec(title)![0]);
+    expect(order.filter((name) => name !== 'Beta 1.')).toEqual(names);
+    // The first ones of Alpha can be done before Beta's has even arrived.
+    expect(order.indexOf('Beta 1.')).toBeLessThan(5);
+  });
+
+  it('refuses more once 300 of a server wait, and still takes those of another server', async () => {
+    const github = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const jira = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+    const other = await bot.followRepo(manager(b), 'o/r', b.channel('dev'));
+    const issue = (i: number) => ({
+      timestamp: i,
+      webhookEvent: 'jira:issue_created',
+      user: { accountId: 'ana', displayName: 'Ana' },
+      issue: { key: `APP-${i}`, self: 'https://alpha.atlassian.net/rest/api/2/issue/1', fields: { summary: 'Work', project: { key: 'APP' } } },
+    });
+    const sent = Array.from({ length: 250 }, (_, i) => [
+      bot.github(github, 'pull_request', mergedPr(`Alpha ${i}.`)),
+      bot.jira(jira, issue(i)),
+    ]).flat();
+    const fine = await bot.github(other, 'pull_request', mergedPr('Beta 1.'));
+    expect(fine.statusCode).toBe(202);
+    const codes = (await Promise.all(sent)).map((res) => res.statusCode);
+    expect(new Set(codes)).toEqual(new Set([202, 429]));
+    const taken = codes.filter((code) => code === 202).length;
+    expect(taken).toBeGreaterThanOrEqual(300);
+    expect(await prisma.feedEvent.count({ where: { guildId: a.id } })).toBe(taken);
+  }, 30_000);
 });

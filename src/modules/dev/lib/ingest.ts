@@ -1,4 +1,5 @@
 import { Prisma } from '@prisma/client';
+import { FairQueue } from '../../../core/fairQueue.js';
 import { isModuleEnabled } from '../../../core/guildConfig.js';
 import { scheduleJob } from '../../../core/scheduler.js';
 import { LeftServer, saveWhileHere } from '../../../core/serverData.js';
@@ -36,18 +37,19 @@ export interface IngestResult {
 
 // Deliveries are ingested one at a time, so each one sees the events stored before it. "Back to green"
 // depends on that, and so does ignoring repeats.
-let queue: Promise<unknown> = Promise.resolve();
+const queue = new FairQueue(1);
 
-function serialized<T>(fn: () => Promise<T>): Promise<T> {
-  const run = queue.then(fn, fn);
-  queue = run.catch(() => {});
-  return run;
-}
+/** Each one is kept in memory while it waits, so a line can't get longer than this. */
+const MAX_WAITING = 300;
+
+/** Too many of a server's deliveries are waiting already. */
+export class LineTooLong extends Error {}
 
 /** Stores the events its server follows and queues their posts, all or nothing. */
-export function ingest(delivery: Delivery, events: NormalizedEvent[], now = new Date()): Promise<IngestResult> {
-  if (events.length === 0) return Promise.resolve({ duplicate: false, stored: 0, queued: 0 });
-  return serialized(() => ingestNow(delivery, events, now));
+export async function ingest(delivery: Delivery, events: NormalizedEvent[]): Promise<IngestResult> {
+  if (events.length === 0) return { duplicate: false, stored: 0, queued: 0 };
+  if (queue.waiting(delivery.guildId) >= MAX_WAITING) throw new LineTooLong();
+  return queue.add(delivery.guildId, () => ingestNow(delivery, events, new Date()));
 }
 
 const WORKFLOW_KINDS = ['workflow.failed', 'workflow.succeeded', 'workflow.fixed'];
