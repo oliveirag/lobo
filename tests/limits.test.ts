@@ -1,5 +1,5 @@
 import { PermissionFlagsBits } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { prisma } from '../src/db.js';
 import { startBot, type TestBot } from './bot.js';
 import type { FakeChannel, FakeServer } from './discord.js';
@@ -19,7 +19,10 @@ beforeEach(async () => {
     await bot.turnOn(server, 'team');
   }
 });
-afterEach(() => bot.stop());
+afterEach(async () => {
+  vi.useRealTimers();
+  await bot.stop();
+});
 
 /** Due posts for a server, oldest first, as many deliveries would leave them. */
 async function duePosts(server: FakeServer, titles: string[]) {
@@ -44,6 +47,23 @@ const mergedPr = (title: string) => ({
   sender: { login: 'ana' },
   pull_request: { number: 7, title, html_url: 'https://github.com/o/r/pull/7', merged: true, base: { ref: 'main' }, user: { login: 'ana' } },
 });
+
+/** One Jira update that changes the status `count` times. */
+const jiraUpdate = (id: number, count: number) => ({
+  timestamp: id,
+  webhookEvent: 'jira:issue_updated',
+  user: { accountId: 'ana', displayName: 'Ana' },
+  issue: { key: `APP-${id}`, self: 'https://alpha.atlassian.net/rest/api/2/issue/1', fields: { summary: 'Work', project: { key: 'APP' } } },
+  changelog: { items: Array.from({ length: count }, (_, i) => ({ field: 'status', fromString: `Step ${i}`, toString: `Step ${i + 1}` })) },
+});
+
+/** Events a server got at `at`, straight into the database. */
+const past = (server: FakeServer, name: string, count: number, at: Date) =>
+  prisma.feedEvent.createMany({
+    data: Array.from({ length: count }, (_, i) => ({
+      guildId: server.id, deliveryId: `github:${name}-${i}#0`, source: 'github', kind: 'pr.merged', key: 'o/r', actor: 'ana', title: name, createdAt: at,
+    })),
+  });
 
 describe('due jobs of several servers', () => {
   it("runs another server's job in the first run, however many a server has waiting", async () => {
@@ -115,4 +135,62 @@ describe('deliveries of several servers that wait at the same time', () => {
     expect(taken).toBeGreaterThanOrEqual(300);
     expect(await prisma.feedEvent.count({ where: { guildId: a.id } })).toBe(taken);
   }, 30_000);
+});
+
+describe('the most changes a server can store in a day', () => {
+  const NOON = new Date('2030-01-07T12:00:00Z');
+  const count = (server: FakeServer) => prisma.feedEvent.count({ where: { guildId: server.id } });
+  const limitLogs = () => bot.logs.filter((args) => String(args[0]).includes('2000'));
+
+  beforeEach(() => vi.setSystemTime(NOON));
+
+  it('counts every change of an update, keeps the ones that still fit, and drops the rest without posting them', async () => {
+    const github = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    const jira = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+    const other = await bot.followProject(manager(b), 'APP', b.channel('dev'));
+    await past(a, 'yesterday', 500, new Date('2030-01-06T23:59:59.999Z'));
+    await past(a, 'today', 1985, new Date('2030-01-07T00:00:00Z'));
+
+    expect((await bot.jira(jira, jiraUpdate(1, 10))).json()).toEqual({ duplicate: false, stored: 10, queued: 10 });
+    expect(limitLogs()).toEqual([]);
+    const partly = await bot.jira(jira, jiraUpdate(2, 10));
+    expect([partly.statusCode, partly.json()]).toEqual([202, { duplicate: false, stored: 5, queued: 5, dropped: 5 }]);
+    const none = await bot.github(github, 'pull_request', mergedPr('Too late'));
+    expect([none.statusCode, none.json()]).toEqual([202, { duplicate: false, stored: 0, queued: 0, dropped: 1 }]);
+    expect((await bot.jira(jira, jiraUpdate(2, 10))).json()).toMatchObject({ duplicate: true });
+    expect(await count(a)).toBe(2500);
+
+    expect((await bot.jira(other, jiraUpdate(3, 10))).json()).toMatchObject({ stored: 10 });
+    await bot.runDueJobs();
+    const posts = a.channel('dev').sent.map((m) => m.text);
+    expect(posts).toHaveLength(15);
+    expect(posts.at(-1)).toContain('Step 4 → Step 5');
+    expect(b.channel('dev').sent).toHaveLength(10);
+  });
+
+  it('logs it once a day, also when lobo restarts in between', async () => {
+    const hook = await bot.followProject(manager(a), 'APP', a.channel('dev'));
+    await past(a, 'today', 1999, NOON);
+    for (let i = 1; i <= 3; i++) await bot.jira(hook, jiraUpdate(i, 10));
+    expect(limitLogs()).toEqual([[expect.stringContaining(a.id)]]);
+
+    bot = await bot.restart();
+    await bot.jira(hook, jiraUpdate(4, 10));
+    expect(limitLogs()).toEqual([]);
+
+    vi.setSystemTime(new Date('2030-01-08T00:00:00Z'));
+    expect((await bot.jira(hook, jiraUpdate(5, 10))).json()).toEqual({ duplicate: false, stored: 10, queued: 10 });
+    await past(a, 'next day', 1989, new Date());
+    await bot.jira(hook, jiraUpdate(6, 1));
+    await bot.jira(hook, jiraUpdate(7, 1));
+    expect(limitLogs()).toHaveLength(1);
+  });
+
+  it("doesn't count what a server doesn't follow", async () => {
+    const hook = await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
+    await past(a, 'today', 1999, NOON);
+    const elsewhere = { ...mergedPr('Elsewhere'), repository: { full_name: 'o/other' } };
+    expect((await bot.github(hook, 'pull_request', elsewhere)).json()).toEqual({ duplicate: false, stored: 0, queued: 0 });
+    expect((await bot.github(hook, 'pull_request', mergedPr('Fits'))).json()).toMatchObject({ stored: 1 });
+  });
 });

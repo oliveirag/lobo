@@ -1,6 +1,7 @@
 import { Prisma } from '@prisma/client';
 import { FairQueue } from '../../../core/fairQueue.js';
 import { isModuleEnabled } from '../../../core/guildConfig.js';
+import { log } from '../../../core/log.js';
 import { scheduleJob } from '../../../core/scheduler.js';
 import { LeftServer, saveWhileHere } from '../../../core/serverData.js';
 import { prisma } from '../../../db.js';
@@ -33,6 +34,8 @@ export interface IngestResult {
   duplicate: boolean;
   stored: number;
   queued: number;
+  /** How many changes didn't fit in what the server can still store today. Left out when all did. */
+  dropped?: number;
 }
 
 // Deliveries are ingested one at a time, so each one sees the events stored before it. "Back to green"
@@ -110,17 +113,31 @@ async function alreadyStored({ guildId, bodyHash }: Delivery, incoming: Incoming
   return (await prisma.feedEvent.findFirst({ where: { guildId, OR: [{ deliveryId }, { bodyHash }] }, select: { id: true } })) !== null;
 }
 
+/** The most changes lobo stores for a server in one day (UTC), GitHub and Jira together. */
+const MAX_PER_DAY = 2_000;
+
+/** How many more changes a server can store today. Counted in the database, so a restart doesn't start it over. */
+async function roomToday(guildId: string, now: Date): Promise<number> {
+  const today = new Date(now);
+  today.setUTCHours(0, 0, 0, 0);
+  return Math.max(0, MAX_PER_DAY - (await prisma.feedEvent.count({ where: { guildId, createdAt: { gte: today } } })));
+}
+
 async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Date): Promise<IngestResult> {
   const { guildId, bodyHash } = delivery;
   // Everything is read before the transaction: there is one connection, and a transaction holds it.
   const incoming = await incomingFor(delivery, events);
   if (incoming.length === 0) return { duplicate: false, stored: 0, queued: 0 };
   if (await alreadyStored(delivery, incoming)) return { duplicate: true, stored: 0, queued: 0 };
+  const room = await roomToday(guildId, now);
+  const fits = incoming.slice(0, room);
+  const dropped = incoming.length - fits.length;
+  if (fits.length === 0) return { duplicate: false, stored: 0, queued: 0, dropped };
 
   try {
-    return await saveWhileHere(guildId, async (tx) => {
+    const result = await saveWhileHere(guildId, async (tx) => {
       let queued = 0;
-      for (const { deliveryId, event, channelId } of incoming) {
+      for (const { deliveryId, event, channelId } of fits) {
         const row = await tx.feedEvent.create({
           data: {
             guildId,
@@ -136,6 +153,7 @@ async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Dat
             detail: event.detail,
             count: event.count,
             stream: event.stream,
+            createdAt: now,
           },
         });
         if (!channelId) continue;
@@ -143,8 +161,13 @@ async function ingestNow(delivery: Delivery, events: NormalizedEvent[], now: Dat
         await scheduleJob(NOTIFY_JOB, now, payload, guildId, tx);
         queued++;
       }
-      return { duplicate: false, stored: incoming.length, queued };
+      return { duplicate: false, stored: fits.length, queued, ...(dropped > 0 && { dropped }) };
     });
+    // Only one delivery a day takes the last free place, so this is logged once.
+    if (fits.length === room) {
+      log.warn(`server ${guildId} stored ${MAX_PER_DAY} GitHub and Jira changes today. lobo drops the rest until midnight UTC`);
+    }
+    return result;
   } catch (error) {
     if (error instanceof LeftServer) return { duplicate: false, stored: 0, queued: 0 };
     // Two copies of the same delivery raced past the check above.
