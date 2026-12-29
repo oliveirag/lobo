@@ -43,21 +43,27 @@ export interface LinkPatch {
   githubLogin?: string;
   jiraEmail?: string | null;
   jiraAccountId?: string | null;
+  /** An email without a known Jira account. Saved only for someone who has no account linked. */
+  unmatchedEmail?: string;
 }
 
-export async function linkMember(guildId: string, userId: string, patch: LinkPatch): Promise<SdMember> {
-  const where = { guildId_userId: { guildId, userId } };
-  const existing = await prisma.sdMember.findUnique({ where });
-  if (!existing && (await prisma.sdMember.count({ where: { guildId } })) >= MAX_MEMBERS) {
-    throw new UserError(`The team already has ${MAX_MEMBERS} people linked.`);
-  }
-  if (patch.githubLogin) {
-    const taken = await prisma.sdMember.findFirst({
-      where: { guildId, githubLogin: patch.githubLogin, NOT: { userId } },
-    });
-    if (taken) throw new UserError(`GitHub ${patch.githubLogin} is already linked to <@${taken.userId}>.`);
-  }
-  return prisma.sdMember.upsert({ where, create: { guildId, userId, ...patch }, update: patch });
+/** Checks and saves in one go, so two commands at once can't undo each other's checks. */
+export function linkMember(guildId: string, userId: string, { unmatchedEmail, ...patch }: LinkPatch): Promise<SdMember> {
+  return prisma.$transaction(async (tx) => {
+    const where = { guildId_userId: { guildId, userId } };
+    const existing = await tx.sdMember.findUnique({ where });
+    if (!existing && (await tx.sdMember.count({ where: { guildId } })) >= MAX_MEMBERS) {
+      throw new UserError(`The team already has ${MAX_MEMBERS} people linked.`);
+    }
+    if (patch.githubLogin) {
+      const taken = await tx.sdMember.findFirst({
+        where: { guildId, githubLogin: patch.githubLogin, NOT: { userId } },
+      });
+      if (taken) throw new UserError(`GitHub ${patch.githubLogin} is already linked to <@${taken.userId}>.`);
+    }
+    const data = unmatchedEmail && !existing?.jiraAccountId ? { ...patch, jiraEmail: unmatchedEmail } : patch;
+    return tx.sdMember.upsert({ where, create: { guildId, userId, ...data }, update: data });
+  });
 }
 
 export async function unlinkMember(guildId: string, userId: string): Promise<void> {
