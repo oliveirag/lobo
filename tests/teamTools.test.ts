@@ -559,6 +559,34 @@ describe('Team tools turned off for a while', () => {
     expect(stops).toBeGreaterThan(8);
   });
 
+  it.each([
+    ['is added back before its date', false, 9, [8, 15, 22]],
+    ['is added back after its date', false, 16, [8, 22, 29]],
+    ['is added back after a cleanup, with Team tools off', true, 17, [8, 22, 29]],
+  ])("goes on once when lobo couldn't post next week's copy and %s", async (_when, off, back, days) => {
+    await weekly(a);
+    await goTo(8, '19:55'); // Past the reminders, which would fail too.
+    a.channel('general').failWith = new Error('Discord is down');
+    await goTo(8);
+    expect(bot.errors.splice(0)).toHaveLength(1);
+    a.channel('general').failWith = null;
+    // The scheduler tries a failed job again a minute later. Here it only gets one try.
+    await prisma.job.updateMany({ where: { status: 'failed' }, data: { status: 'pending' } });
+    if (off) {
+      await turn(a, false);
+      await goTo(8, '20:01');
+    }
+    await bot.removedFrom(a);
+    await goTo(back);
+    await bot.hourlyCheck();
+    await bot.addedTo(a);
+    await goTo(back);
+    if (off) await turn(a, true);
+    await goTo(back);
+    await goTo(days[1]!);
+    expect([posted(a), events(a)]).toEqual([days, 3]);
+  });
+
   it('closes a standup without its summary', async () => {
     for (const server of [a, b]) {
       await run(server, 'standup config', { channel: server.channel('general'), time: '9am' });
