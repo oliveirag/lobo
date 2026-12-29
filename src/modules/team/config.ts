@@ -1,12 +1,12 @@
 import type { JiraConnection } from '@prisma/client';
-import { ChannelType, MessageFlags, type ChatInputCommandInteraction } from 'discord.js';
+import { ChannelType, MessageFlags, type ChatInputCommandInteraction, type PermissionsString } from 'discord.js';
 import { configSection } from '../../core/define.js';
 import { info, ok } from '../../core/embeds.js';
 import { UserError } from '../../core/errors.js';
 import { log } from '../../core/log.js';
+import { EDIT_PERMISSIONS, POST_PERMISSIONS, whyCantPost } from '../../core/post.js';
 import { prisma } from '../../db.js';
 import type { Env } from '../../env.js';
-import { canPost } from '../dev/lib/feeds.js';
 import { signInUrl } from './lib/atlassian.js';
 import { refreshBoard } from './lib/deadlines.js';
 import { configureDigest, disableDigest, scheduleNextDigest } from './lib/digest.js';
@@ -23,11 +23,10 @@ const DAY_CHOICES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Fr
   (name, value) => ({ name, value }),
 );
 
-function postableChannel(interaction: ChatInputCommandInteraction<'cached'>) {
+function postableChannel(interaction: ChatInputCommandInteraction<'cached'>, needed: PermissionsString[]) {
   const channel = interaction.options.getChannel('channel', true, [...TEXT_CHANNELS]);
-  if (!canPost(channel.permissionsFor(interaction.client.user))) {
-    throw new UserError(`I can't post in ${channel}. I need View Channel, Send Messages, and Embed Links there.`);
-  }
+  const problem = whyCantPost(channel, needed);
+  if (problem) throw new UserError(problem);
   return channel;
 }
 
@@ -119,7 +118,7 @@ export default configSection({
 
     switch (sub) {
       case 'digest': {
-        const channel = postableChannel(interaction);
+        const channel = postableChannel(interaction, POST_PERMISSIONS);
         const day = interaction.options.getInteger('day') ?? 5;
         const clock = parseClock(interaction.options.getString('time') ?? '17:00');
         const at = await configureDigest(guildId, { channelId: channel.id, day, clock });
@@ -138,7 +137,7 @@ export default configSection({
         return;
       }
       case 'deadlines': {
-        const channel = postableChannel(interaction);
+        const channel = postableChannel(interaction, EDIT_PERMISSIONS);
         await updateSettings(guildId, { deadlineChannelId: channel.id, boardMessageId: null });
         await refreshBoard(interaction.client, guildId);
         await reply(`Deadline reminders and the upcoming board post in ${channel}.`);

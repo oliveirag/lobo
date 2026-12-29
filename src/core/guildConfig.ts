@@ -35,6 +35,7 @@ export async function getDisabledModules(guildId: string, modules: readonly Modu
   return new Set(modules.filter((m) => !isOn(choices, m)).map((m) => m.name));
 }
 
+/** Only saves it. When a manager chooses, use `chooseModule`. */
 export async function setModuleEnabled(guildId: string, module: string, enabled: boolean): Promise<void> {
   await prisma.moduleChoice.upsert({
     where: { guildId_module: { guildId, module } },
@@ -43,6 +44,12 @@ export async function setModuleEnabled(guildId: string, module: string, enabled:
   });
   // It's saved by now, so a read that fails is only a problem for whoever asked for it.
   await cache.get(guildId)?.then((choices) => choices.set(module, enabled), () => {});
+}
+
+/** Saves what a manager chose, and lets the module pick up what waited while it was off. */
+export async function chooseModule(guildId: string, module: ModuleMeta, enabled: boolean): Promise<void> {
+  await setModuleEnabled(guildId, module.name, enabled);
+  if (enabled) await module.turnedOn?.(guildId);
 }
 
 export function forgetModuleChoices(guildId: string): void {

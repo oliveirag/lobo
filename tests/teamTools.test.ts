@@ -1,11 +1,22 @@
 import { fileURLToPath } from 'node:url';
-import { PermissionFlagsBits } from 'discord.js';
-import { afterEach, beforeEach, describe, expect, it } from 'vitest';
+import { PermissionFlagsBits, RESTJSONErrorCodes } from 'discord.js';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearGuildConfigCache } from '../src/core/guildConfig.js';
 import { buildRegistry, loadModules } from '../src/core/loader.js';
 import { prisma } from '../src/db.js';
-import { startBot, type TestBot } from './bot.js';
-import type { FakeServer } from './discord.js';
+import { buttonIn, startBot, type TestBot } from './bot.js';
+import { apiError, type FakeServer } from './discord.js';
+
+/** Runs right before each query. */
+const step = vi.hoisted(() => ({ before: null as (() => Promise<void>) | null }));
+vi.mock('../src/db.js', async (original) => {
+  const { prisma } = await original<typeof import('../src/db.js')>();
+  const $allOperations = async ({ args, query }: { args: unknown; query: (args: unknown) => Promise<unknown> }) => {
+    await step.before?.();
+    return query(args);
+  };
+  return { prisma: prisma.$extends({ query: { $allOperations } }) };
+});
 
 const manager = (server: FakeServer) => server.member('mia', { permissions: PermissionFlagsBits.ManageGuild });
 
@@ -211,5 +222,334 @@ describe('messages and jobs from when Team tools were called sd', () => {
     await oldJob('sd.digest', START, { version: 2 });
     await bot.runDueJobs(START);
     expect(general(a).sent).toHaveLength(1);
+  });
+});
+
+describe('Team tools turned off for a while', () => {
+  let bot: TestBot;
+  let a: FakeServer;
+  let b: FakeServer;
+
+  beforeEach(async () => {
+    // Monday, 10:00 in New York.
+    vi.useFakeTimers({ toFake: ['Date'], now: new Date('2030-01-07T15:00:00Z') });
+    bot = await startBot();
+    a = bot.server('Alpha');
+    b = bot.server('Beta');
+    for (const server of [a, b]) await bot.turnOn(server, 'team');
+  });
+  afterEach(async () => {
+    vi.useRealTimers();
+    await bot.stop();
+  });
+
+  /** Someone new each time, because some commands make people wait. */
+  const run = async (server: FakeServer, command: string, options = {}) => (await bot.command(manager(server), command, options)).text;
+  const turn = (server: FakeServer, on: boolean) => run(server, `config modules ${on ? 'enable' : 'disable'}`, { module: 'team' });
+  const texts = (server: FakeServer) => server.channel('general').sent.map((m) => m.text);
+  /** The days of the meetings posted so far, counted from January 1. They all start at 15:00 in New York. */
+  const posted = (server: FakeServer) =>
+    texts(server).flatMap((text) => {
+      const [, seconds] = /<t:(\d+):F>/.exec(text) ?? [];
+      // Rounded, because the clocks change in March.
+      return seconds ? [Math.round((Number(seconds) * 1000 - Date.parse('2029-12-31T20:00:00Z')) / 86_400_000)] : [];
+    });
+  const events = (server: FakeServer) => server.scheduledEvents.cache.size;
+  /** Moves the clock to a day counted from January 1, 15:00 in New York unless told otherwise, and runs what's due. */
+  const goTo = async (day: number, utc = '20:00') => {
+    vi.setSystemTime(Date.parse(`2029-12-31T${utc}:00Z`) + day * 86_400_000);
+    await bot.runDueJobs();
+  };
+  /** A weekly meeting on Tuesdays, first on the 8th. */
+  const weekly = (server: FakeServer) => run(server, 'meeting create', { title: 'Sync', date: '2030-01-08', time: '3pm', weekly: true });
+
+  it('keeps a weekly meeting quiet, then goes on with its next date', async () => {
+    for (const server of [a, b]) await weekly(server);
+    await turn(a, false);
+    for (const day of [8, 15, 22]) await goTo(day);
+    expect([posted(a), events(a)]).toEqual([[8], 1]);
+    expect([posted(b), events(b)]).toEqual([[8, 15, 22, 29], 4]);
+
+    await goTo(24);
+    await turn(a, true);
+    await bot.runDueJobs();
+    expect([posted(a), events(a)]).toEqual([[8, 29], 2]);
+
+    await goTo(29);
+    expect([posted(a), events(a)]).toEqual([[8, 29, 36], 3]);
+    expect([posted(b), events(b)]).toEqual([[8, 15, 22, 29, 36], 5]);
+  });
+
+  it('posts nothing twice when Team tools goes off and on again in the same week', async () => {
+    await weekly(a);
+    // Before the meeting, right after next week's copy, and before that copy starts.
+    for (const day of [7, 8, 9]) {
+      await goTo(day);
+      for (const on of [false, true, false, true]) await turn(a, on);
+      await bot.runDueJobs();
+    }
+    expect([posted(a), events(a)]).toEqual([[8, 15], 2]);
+  });
+
+  it('goes on after Team tools is turned on in /setup, or turned off again right away', async () => {
+    await weekly(a);
+    await turn(a, false);
+    await goTo(8);
+    await turn(a, true);
+    await turn(a, false);
+    await goTo(9);
+    expect(posted(a)).toEqual([8]);
+
+    const { answer } = await bot.command(manager(a), 'setup');
+    const ticked = answer.menu!.options.filter((o) => o.default).map((o) => o.value);
+    await bot.choose(manager(a), answer.menu!, ...ticked, 'team');
+    await bot.runDueJobs();
+    expect([posted(a), events(a)]).toEqual([[8, 15], 2]);
+  });
+
+  it('goes on no matter when Team tools is turned on while the meeting starts', async () => {
+    await weekly(a);
+    const days = [8];
+    for (let query = 1; ; query++) {
+      await turn(a, false);
+      let left = query;
+      step.before = async () => {
+        if (--left > 0) return;
+        step.before = null;
+        await turn(a, true);
+      };
+      await goTo(days.at(-1)!);
+      const finished = step.before !== null;
+      step.before = null;
+      if (finished) break;
+      await bot.runDueJobs();
+      days.push(days.at(-1)! + 7);
+      expect([query, posted(a), events(a)]).toEqual([query, days, days.length]);
+    }
+    // Enough to have been there for each part of it.
+    expect(days.length).toBeGreaterThan(8);
+  });
+
+  it('waits when lobo is added back with Team tools off', async () => {
+    await weekly(a);
+    await run(a, 'standup config', { channel: a.channel('general'), time: '10am' });
+    await run(a, 'standup open');
+    await turn(a, false);
+    await bot.removedFrom(a);
+    await goTo(16);
+    const before = texts(a);
+    await bot.addedTo(a);
+    // Except the hello he says when he's added.
+    const hello = texts(a).length - before.length;
+    for (const day of [16, 22]) await goTo(day);
+    expect([texts(a).length, events(a)]).toEqual([before.length + hello, 1]);
+
+    await turn(a, true);
+    await bot.runDueJobs();
+    expect([posted(a), events(a)]).toEqual([[8, 29], 2]);
+  });
+
+  it('never brings back a cancelled meeting', async () => {
+    const cancel = async (text: string) => run(a, 'meeting cancel', { id: Number(/Meeting #(\d+)/.exec(text)![1]) });
+    await weekly(a);
+    await cancel(texts(a).at(-1)!);
+    await turn(a, false);
+    await goTo(8);
+    await turn(a, true);
+    await goTo(9);
+    expect([texts(a).length, events(a)]).toEqual([1, 0]);
+
+    // Cancelled once Team tools is back on, before lobo went on with it.
+    await run(a, 'meeting create', { title: 'Retro', date: '2030-01-10', time: '3pm', weekly: true });
+    const retro = texts(a).at(-1)!;
+    await turn(a, false);
+    await goTo(10);
+    await turn(a, true);
+    await cancel(retro);
+    await goTo(11);
+    await goTo(17);
+    expect([texts(a).length, events(a)]).toEqual([2, 0]);
+  });
+
+  it.each([
+    ['and he tries again right away', false, [9, 16]],
+    ['and Team tools is turned off until after its date', true, [9, 16]],
+    ['and he is offline until after its date', false, [16]],
+  ])("ends a series when next week's copy is cancelled before lobo could post it, %s", async (_when, off, days) => {
+    await weekly(a);
+    await goTo(8, '19:55'); // Past the reminders, which would fail too.
+    a.channel('general').failWith = new Error('Discord is down');
+    await goTo(8);
+    expect(bot.errors.splice(0)).toHaveLength(1);
+    a.channel('general').failWith = null;
+    // The list leaves out what started already.
+    await goTo(8, '20:01');
+    const [, id] = /#(\d+)/.exec(await run(a, 'meeting list'))!;
+    await run(a, 'meeting cancel', { id: Number(id) });
+
+    // The scheduler tries a failed job again a minute later. Here it only gets one try.
+    await prisma.job.updateMany({ where: { status: 'failed' }, data: { status: 'pending' } });
+    if (off) await turn(a, false);
+    for (const day of days) await goTo(day);
+    if (off) await turn(a, true);
+    for (const day of [17, 22]) await goTo(day);
+    expect([posted(a), events(a)]).toEqual([[8], 1]);
+  });
+
+  it('goes on when only a duplicate made by mistake is cancelled', async () => {
+    await weekly(a);
+    await run(a, 'meeting create', { title: 'Sync', date: '2030-01-15', time: '3pm', weekly: true });
+    const [, id] = /Meeting #(\d+)/.exec(texts(a).at(-1)!)!;
+    await turn(a, false);
+    await goTo(8);
+    await goTo(9);
+    await turn(a, true);
+    await run(a, 'meeting cancel', { id: Number(id) });
+    await goTo(9);
+    await goTo(15);
+    // The duplicate's cancelled post is still there.
+    expect(posted(a)).toEqual([8, 15, 15, 22]);
+  });
+
+  it("goes on when someone else cancels their own meeting with the same name", async () => {
+    await weekly(a);
+    // Right when it starts, before lobo went on with it.
+    vi.setSystemTime(new Date('2030-01-08T20:00:00Z'));
+    const [ana, options] = [a.member('ana'), { title: 'Sync', date: '2030-01-15', time: '3pm', weekly: true }];
+    await bot.command(ana, 'meeting create', options);
+    const [, id] = /Meeting #(\d+)/.exec(texts(a).at(-1)!)!;
+    expect((await bot.command(ana, 'meeting cancel', { id: Number(id) })).text).toContain('is cancelled');
+    for (const day of [8, 15]) await goTo(day);
+    // Ana's cancelled post is still there.
+    expect(posted(a)).toEqual([8, 15, 15, 22]);
+  });
+
+  it('closes a standup without its summary', async () => {
+    for (const server of [a, b]) {
+      await run(server, 'standup config', { channel: server.channel('general'), time: '9am' });
+      await run(server, 'standup open');
+    }
+    const post = a.channel('general').sent[0]!;
+    const { text } = post;
+    await turn(a, false);
+    await goTo(8, '13:00');
+    expect(texts(a).filter((text) => text.includes('Standup summary'))).toEqual([]);
+    expect(texts(b).filter((text) => text.includes('Standup summary · 2030-01-07'))).toHaveLength(1);
+
+    await turn(a, true);
+    await bot.runDueJobs();
+    expect(post.text).toBe(text);
+    expect((await bot.click(a.member('ana'), buttonIn(post, 'Post standup'))).text).toContain('already closed');
+    expect(texts(a).filter((text) => text.includes('Standup summary'))).toEqual([]);
+  });
+});
+
+describe('/meeting create without a Discord event', () => {
+  let bot: TestBot;
+  beforeEach(async () => {
+    bot = await startBot();
+  });
+  afterEach(() => bot.stop());
+
+  it('says which permission to check, and still posts the meeting', async () => {
+    const [a, b] = [bot.server('Alpha'), bot.server('Beta')];
+    a.eventError = apiError(RESTJSONErrorCodes.MissingPermissions);
+    const create = async (server: FakeServer) => {
+      await bot.turnOn(server, 'team');
+      return (await bot.command(manager(server), 'meeting create', { title: 'Sync', date: '2099-01-08', time: '3pm' })).text;
+    };
+    const text = await create(a);
+    expect(text).toContain('**Sync** is on for');
+    expect(text).toContain('No Discord event. Check that I have Create Events.');
+    expect(a.channel('general').sent).toHaveLength(1);
+    expect(await create(b)).not.toContain('Discord event');
+    expect(b.scheduledEvents.cache.size).toBe(1);
+  });
+});
+
+describe('/team link', () => {
+  const ACCOUNT = '712020:0b3c5b2a-1111-4c4c-8d8d-123456789abc';
+  let bot: TestBot;
+  let a: FakeServer;
+
+  beforeEach(async () => {
+    bot = await startBot();
+    a = bot.server('Alpha');
+    await bot.turnOn(a, 'team');
+  });
+  afterEach(() => bot.stop());
+
+  const list = async () => (await bot.command(manager(a), 'team list')).text;
+
+  it.each([
+    '[me@acme.com](https://evil.example)',
+    '[sign in](https://evil.example/?x=a@b.co)',
+    `[me@acme.com](https://evil.example/people/${ACCOUNT}?x=1)`,
+    'https://evil.example/a@b.co',
+    'evil.example/a@b.co',
+    'discord://a@b.co',
+    '**ana**@acme.com',
+    '`ana`@acme.com',
+    '||ana||@acme.com',
+    '<@123>@acme.com',
+    'ana@acme.com)',
+    'ana@acme.com https://evil.example',
+  ])("refuses %j as a Jira email, and saves nothing", async (jira) => {
+    const { text } = await bot.command(manager(a), 'team link', { github: 'ana', jira });
+    expect(text).toBe('✕ Use the email you log into Jira with, or your Jira profile link.');
+    expect(await list()).toContain('Nobody yet.');
+  });
+
+  it.each([
+    ['Ana@Acme.com', 'ana\\@acme.com'],
+    ['ana+jira@acme.com', 'ana+jira\\@acme.com'],
+    ['ana_b.c-d@mail.acme.co.uk', 'ana\\_b.c-d\\@mail.acme.co.uk'],
+    ["o'neil@acme.com", "o'neil\\@acme.com"],
+    ['josé@müller.de', 'josé\\@müller.de'],
+    // The same letters, written the way some Macs do.
+    ['josé@müller.de'.normalize('NFD'), 'josé\\@müller.de'],
+    ['संपर्क@डाटामेल.भारत', 'संपर्क\\@डाटामेल.भारत'],
+    ['<ana@acme.com>', 'ana\\@acme.com'],
+    ['mailto:ana@acme.com', 'ana\\@acme.com'],
+  ])('takes the email %j', async (jira, shown) => {
+    expect((await bot.command(manager(a), 'team link', { jira })).text).toContain(`Jira ${shown} (not matched yet)`);
+    expect(await list()).toContain(`Jira ${shown} (not matched yet)`);
+  });
+
+  it.each([
+    ACCOUNT,
+    `https://acme.atlassian.net/jira/people/${ACCOUNT}`,
+    `<https://acme.atlassian.net/jira/people/${ACCOUNT}>`,
+    `my profile: https://acme.atlassian.net/jira/people/${ACCOUNT}`,
+    `https://acme.atlassian.net/jira/people/${ACCOUNT}?ref=ana@acme.com`,
+  ])('takes the Jira profile %j', async (jira) => {
+    await bot.command(manager(a), 'team link', { jira });
+    expect(await list()).toContain('Jira ✓');
+    expect(await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } })).toEqual([{ jiraAccountId: ACCOUNT, jiraEmail: null }]);
+  });
+
+  it('shows a link that was saved as an email before as plain text, and keeps it', async () => {
+    const ana = a.member('ana');
+    const saved = '[ana@acme.com](https://evil.example)';
+    await prisma.sdMember.create({ data: { guildId: a.id, userId: ana.id, jiraEmail: saved } });
+    const shown = 'Jira \\[ana\\@acme.com\\](https\\://evil.example) (not matched yet)';
+    expect(await list()).toContain(shown);
+    // The answer to linking GitHub shows it too.
+    expect((await bot.command(ana, 'team link', { github: 'ana' })).text).toContain(shown);
+    expect((await prisma.sdMember.findFirst())!.jiraEmail).toBe(saved);
+  });
+
+  it('lists a full team, even with the longest emails saved before', async () => {
+    const people = Array.from({ length: 25 }, (_, i) => ({
+      guildId: a.id, userId: String(10n ** 19n + BigInt(i)), githubLogin: `${'g'.repeat(37)}${10 + i}`, jiraEmail: `[${'_'.repeat(5_900)}@b.co](https://evil.example)`,
+    }));
+    await prisma.sdMember.createMany({ data: people });
+    const text = await list();
+    for (const { userId } of people) expect(text).toContain(`<@${userId}>`);
+  });
+
+  it("repeats what isn't a GitHub username as plain text", async () => {
+    const { text } = await bot.command(manager(a), 'team link', { github: '[ana](https://evil.example)' });
+    expect(text).toBe('✕ "\\[ana\\](https\\://evil.example)" isn\'t a GitHub username.');
   });
 });

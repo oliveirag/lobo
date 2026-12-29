@@ -68,8 +68,9 @@ export async function createMeeting(input: MeetingInput, now = new Date()): Prom
   if (input.startsAt.getTime() <= now.getTime()) throw new UserError("That time's already passed.");
   if (input.durationMin < 5 || input.durationMin > 600) throw new UserError('Length has to be 5 to 600 minutes.');
   return prisma.$transaction(async (tx) => {
+    // `isEnded` compares createdAt with other dates from this clock, so it isn't left to the database.
     const meeting = await tx.sdMeeting.create({
-      data: { ...input, title, location: input.location?.trim().slice(0, 100) || null },
+      data: { ...input, title, location: input.location?.trim().slice(0, 100) || null, createdAt: now },
     });
     await scheduleMeetingJobs(meeting, now, tx);
     return meeting;
@@ -127,7 +128,7 @@ async function createScheduledEvent(client: Client, meeting: SdMeeting): Promise
     });
     return event.id;
   } catch (error) {
-    // Usually a missing Manage Events permission. The RSVP post still works without it.
+    // Usually a missing Create Events permission. The RSVP post still works without it.
     log.warn(`team: couldn't create a Discord event for meeting ${meeting.id}`, error);
     return null;
   }
@@ -217,9 +218,57 @@ export async function remindMeeting(client: Client, payload: RemindPayload): Pro
   return sent !== null;
 }
 
+/** The next date of a weekly meeting that's still ahead. */
+function nextDate(meeting: SdMeeting, timeZone: string, now: Date): Date {
+  let startsAt = sameTimeNextWeek(meeting.startsAt, timeZone);
+  while (startsAt <= now) startsAt = sameTimeNextWeek(startsAt, timeZone);
+  return startsAt;
+}
+
+/** Whether a copy of this meeting up to its next date was cancelled, which ends the series. */
+async function isEnded({ guildId, channelId, title, createdBy, startsAt }: SdMeeting, next: Date): Promise<boolean> {
+  // lobo only makes a copy once the meeting started, and keeps who set it up. Others are meetings with the same name.
+  const copies = {
+    guildId, channelId, title, createdBy, weekly: true,
+    createdAt: { gte: startsAt }, startsAt: { gt: startsAt, lte: next }, cancelledAt: { not: null },
+  };
+  return (await prisma.sdMeeting.count({ where: copies })) > 0;
+}
+
+/**
+ * Keeps a weekly meeting going without a post, by trying again on its next date. `wakeWeekly` brings that forward once
+ * Team tools is back on. Safe to repeat.
+ */
+export async function parkWeekly(meetingId: number, timeZone: string, now = new Date()): Promise<void> {
+  const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
+  if (!meeting?.weekly || meeting.cancelledAt) return;
+  const { guildId } = meeting;
+  const runAt = nextDate(meeting, timeZone, now);
+  if (await isEnded(meeting, runAt)) return;
+  const next: NextPayload = { meetingId };
+  const payload = JSON.stringify(next);
+  const parked = await prisma.job.findFirst({ where: { type: JOBS.meetingNext, guildId, runAt, payload, status: 'pending' } });
+  if (!parked) await scheduleJob(JOBS.meetingNext, runAt, next, guildId);
+}
+
+/** Makes the weekly meetings of a server that waited while Team tools was off go on now. */
+export async function wakeWeekly(guildId: string): Promise<void> {
+  const now = new Date();
+  const waiting = await prisma.job.findMany({ where: { type: JOBS.meetingNext, guildId, status: 'pending', runAt: { gt: now } } });
+  const meetingOf = new Map(waiting.map((j) => [j.id, (JSON.parse(j.payload) as NextPayload).meetingId]));
+  // The job of a meeting that's still ahead isn't late, it runs when that starts.
+  const started = await prisma.sdMeeting.findMany({
+    where: { id: { in: [...meetingOf.values()] }, guildId, startsAt: { lte: now } },
+    select: { id: true },
+  });
+  const late = new Set(started.map((m) => m.id));
+  const ids = [...meetingOf].filter(([, meetingId]) => late.has(meetingId)).map(([id]) => id);
+  await prisma.job.updateMany({ where: { id: { in: ids }, status: 'pending' }, data: { runAt: now } });
+}
+
 /**
  * Creates and posts next week's copy of a weekly meeting, or the next one still ahead if that's over too. Idempotent: a copy
- * that already exists is only posted if its message never went out.
+ * that already exists is only posted if its message never went out, and one that was cancelled isn't made again.
  */
 export async function rollWeekly(
   client: Client,
@@ -229,12 +278,12 @@ export async function rollWeekly(
 ): Promise<SdMeeting | null> {
   const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
   if (!meeting?.weekly || meeting.cancelledAt) return null;
-  let startsAt = sameTimeNextWeek(meeting.startsAt, timeZone);
-  while (startsAt <= now) startsAt = sameTimeNextWeek(startsAt, timeZone);
+  const startsAt = nextDate(meeting, timeZone, now);
   let next = await prisma.sdMeeting.findFirst({
     where: { guildId: meeting.guildId, title: meeting.title, startsAt, cancelledAt: null },
   });
   if (!next) {
+    if (await isEnded(meeting, startsAt)) return null;
     next = await createMeeting(
       {
         guildId: meeting.guildId,

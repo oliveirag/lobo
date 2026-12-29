@@ -431,10 +431,13 @@ export class FakeServer {
     },
   };
   readonly roles = { cache: new Collection<string, FakeRole>() };
+  /** Set this to make Discord refuse new events here. */
+  eventError: Error | null = null;
   /** Discord's own event calendar. */
   readonly scheduledEvents = {
     cache: new Collection<string, { id: string; name: string }>(),
     create: async ({ name }: { name: string }): Promise<{ id: string; name: string }> => {
+      if (this.eventError) throw this.eventError;
       const event = { id: snowflake(), name };
       this.scheduledEvents.cache.set(event.id, event);
       return event;

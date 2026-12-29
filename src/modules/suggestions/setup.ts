@@ -1,7 +1,7 @@
 import { ChannelType } from 'discord.js';
 import { setupSection } from '../../core/define.js';
-import { EDIT_PERMISSIONS } from '../../core/post.js';
 import { prisma } from '../../db.js';
+import { channelPermissions } from './lib/publish.js';
 
 const settings = (guildId: string) => prisma.suggestionSettings.findUnique({ where: { guildId } });
 
@@ -11,8 +11,7 @@ export default setupSection({
     what: 'Suggestions',
     types: [ChannelType.GuildText],
     async permissions(guildId) {
-      const threads = (await settings(guildId))?.threads ?? true;
-      return threads ? [...EDIT_PERMISSIONS, 'CreatePublicThreads'] : EDIT_PERMISSIONS;
+      return channelPermissions((await settings(guildId))?.threads ?? true);
     },
     async current(guildId) {
       const id = (await settings(guildId))?.channelId;

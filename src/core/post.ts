@@ -1,6 +1,7 @@
 import {
   RESTJSONErrorCodes,
   type Client,
+  type GuildBasedChannel,
   type Message,
   type MessageCreateOptions,
   type MessageEditOptions,
@@ -12,6 +13,19 @@ import { log } from './log.js';
 export const POST_PERMISSIONS: PermissionsString[] = ['ViewChannel', 'SendMessages', 'EmbedLinks'];
 /** The same, where he also updates his posts later. `editIn` looks them up first. */
 export const EDIT_PERMISSIONS: PermissionsString[] = [...POST_PERMISSIONS, 'ReadMessageHistory'];
+
+/** "ViewChannel" is "View Channel" in Discord's settings. */
+const readable = (permission: string): string => permission.replace(/(?<=[a-z])(?=[A-Z])/g, ' ');
+
+/** "a, b and c" */
+export const joinWords = (items: string[]): string =>
+  items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
+
+/** Why lobo can't post in a channel, or null if he can. */
+export function whyCantPost(channel: GuildBasedChannel, needed: PermissionsString[]): string | null {
+  const missing = channel.permissionsFor(channel.client.user)?.missing(needed) ?? needed;
+  return missing.length > 0 ? `I can't post in ${channel}. I'm missing ${joinWords(missing.map(readable))} there.` : null;
+}
 
 // Errors that retrying won't fix: the channel or message is gone, or the bot lost access.
 const PERMANENT = new Set<unknown>([
