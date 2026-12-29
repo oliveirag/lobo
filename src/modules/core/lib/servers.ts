@@ -15,7 +15,7 @@ const steps: Step[] = [
 /** Catches up on joins and removals, then cleans up. Each step runs even if one before it failed, and the next check tries again. */
 export async function checkServers(client: Client, atStart = false): Promise<void> {
   const unknown: Step = { what: 'looking for servers without a record', run: noteUnknownServers };
-  // Last, because the first one can take a while.
+  // Last, because it can take a while when there is a lot to delete.
   const cleaning: Step = { what: 'deleting old events and finished jobs', run: cleanUp };
   for (const { what, run } of [...steps, ...(atStart ? [unknown] : []), cleaning]) {
     try {

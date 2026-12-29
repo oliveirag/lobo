@@ -28,13 +28,14 @@ afterEach(async () => {
 /** Due posts for a server, oldest first, as many deliveries would leave them. */
 async function duePosts(server: FakeServer, titles: string[]) {
   const from = Date.now() - 3_600_000;
-  for (const [i, title] of titles.entries()) {
-    const event = await prisma.feedEvent.create({
-      data: { guildId: server.id, deliveryId: `github:${title}#0`, source: 'github', kind: 'pr.merged', key: 'o/r', title },
-    });
-    const payload = JSON.stringify({ feedEventId: event.id, channelId: server.channel('dev').id, detailIsSafe: true });
-    await prisma.job.create({ data: { type: 'dev.notify', guildId: server.id, runAt: new Date(from + i), payload } });
-  }
+  await prisma.feedEvent.createMany({
+    data: titles.map((title) => ({ guildId: server.id, deliveryId: `github:${title}#0`, source: 'github', kind: 'pr.merged', key: 'o/r', title })),
+  });
+  const events = await prisma.feedEvent.findMany({ where: { guildId: server.id }, orderBy: { id: 'asc' } });
+  const payload = (feedEventId: number) => JSON.stringify({ feedEventId, channelId: server.channel('dev').id, detailIsSafe: true });
+  await prisma.job.createMany({
+    data: events.map(({ id }, i) => ({ type: 'dev.notify', guildId: server.id, runAt: new Date(from + i), payload: payload(id) })),
+  });
 }
 const numbered = (name: string, count: number) => Array.from({ length: count }, (_, i) => `${name} ${i + 1}.`);
 const titles = (channel: FakeChannel) => channel.sent.map((m) => /(Alpha|Beta) \d+\./.exec(m.text)?.[0]);
@@ -70,7 +71,7 @@ describe('due jobs of several servers', () => {
   it("runs another server's job in the first run, however many a server has waiting", async () => {
     await duePosts(a, numbered('Alpha', 1000));
     await duePosts(b, ['Beta 1.']);
-    await bot.runDueJobs(new Date(), { batchSize: undefined });
+    await bot.runDueJobs(new Date(), { realBatch: true });
     expect(titles(b.channel('dev'))).toEqual(['Beta 1.']);
     expect(titles(a.channel('dev'))).toEqual(numbered('Alpha', 50));
   });
@@ -216,14 +217,14 @@ describe('cleaning up', () => {
   });
 
   it('leaves /progress the same for the longest period it can show', async () => {
-    const days = progress.data.toJSON().options!.find((o) => o.name === 'days') as { max_value?: number };
+    const { max_value: days } = progress.data.toJSON().options!.find((o) => o.name === 'days') as { max_value: number };
     await bot.followRepo(manager(a), 'o/r', a.channel('dev'));
     await bot.command(a.member('ana'), 'team link', { github: 'ana' });
-    await past(a, 'too old', 5, ago(120 * DAY + 1));
-    await past(a, 'first moment', 3, ago(120 * DAY));
+    await past(a, 'too old', 5, ago(days * DAY + 1));
+    await past(a, 'first moment', 3, ago(days * DAY));
     await past(a, 'new', 4, ago(DAY));
     // Someone else each time, because the command makes people wait.
-    const show = async (name: string) => (await bot.command(a.member(name), 'progress', { days: days.max_value! })).text;
+    const show = async (name: string) => (await bot.command(a.member(name), 'progress', { days })).text;
     const before = await show('bo');
     expect(before).toContain('7 merged');
     await bot.hourlyCheck();
@@ -239,6 +240,13 @@ describe('cleaning up', () => {
     await oldJob('done', ago(8 * DAY), 'old without a server', null);
     await bot.hourlyCheck();
     expect(await jobs()).toEqual(['new done', 'new failed', 'old pending', 'new pending', 'old running', 'new running']);
+  });
+
+  it('also cleans up when lobo starts', async () => {
+    await past(a, 'too old', 3, ago(121 * DAY));
+    await oldJob('done', ago(8 * DAY), 'old');
+    bot = await bot.restart();
+    expect([await stored(), await jobs()]).toEqual([[], []]);
   });
 
   it('keeps the events and waiting jobs of a server that removed lobo, for when it adds him back', async () => {
@@ -260,19 +268,22 @@ describe('cleaning up', () => {
       ${numbers} SELECT '${b.id}', 'github:' || i, 'github', 'pr.merged', 'o/r', 'Old', ${cutEvents} FROM n`);
     await prisma.$executeRawUnsafe(`INSERT INTO "Job" ("type", "guildId", "payload", "runAt", "status", "createdAt")
       ${numbers} SELECT 'dev.notify', '${b.id}', 'null', ${cutJobs}, 'done', ${cutJobs} FROM n`);
-    const left = async () => (await prisma.feedEvent.count({ where: { title: 'Old' } })) + (await prisma.job.count({ where: { status: 'done' } }));
-    expect(await left()).toBe(100_000);
+    const oldEvents = () => prisma.feedEvent.count({ where: { title: 'Old' } });
+    const finishedJobs = () => prisma.job.count({ where: { status: 'done' } });
+    expect([await oldEvents(), await finishedJobs()]).toEqual([50_000, 50_000]);
 
     const cleaning = bot.hourlyCheck();
-    await vi.waitUntil(async () => (await left()) < 100_000, 30_000);
-    expect((await bot.github(hook, 'pull_request', mergedPr('Meanwhile'))).statusCode).toBe(202);
-    expect((await bot.command(manager(a), 'config dev list')).text).toContain('o/r');
-    // Another check that starts meanwhile doesn't clean up a second time.
-    await bot.hourlyCheck();
-    expect(await left()).toBeGreaterThan(50_000);
+    for (const left of [oldEvents, finishedJobs]) {
+      await vi.waitUntil(async () => (await left()) < 50_000, 30_000);
+      expect((await bot.github(hook, 'pull_request', mergedPr(`During ${left.name}`))).statusCode).toBe(202);
+      expect((await bot.command(manager(a), 'config dev list')).text).toContain('o/r');
+      // Another check that starts meanwhile doesn't clean up a second time.
+      await bot.hourlyCheck();
+      expect(await left()).toBeGreaterThan(0);
+    }
 
     await cleaning;
-    expect(await left()).toBe(0);
-    expect(await stored()).toEqual([expect.stringContaining('Meanwhile')]);
+    expect([await oldEvents(), await finishedJobs()]).toEqual([0, 0]);
+    expect(await stored()).toHaveLength(2);
   }, 60_000);
 });

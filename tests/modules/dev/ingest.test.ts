@@ -37,4 +37,15 @@ describe('ingest', () => {
     expect(await prisma.feedEvent.count()).toBe(30);
     expect(await prisma.job.count({ where: { type: 'dev.notify' } })).toBe(30);
   }, 30_000);
+
+  it('keeps at most 300 deliveries of one server waiting', async () => {
+    await setModuleEnabled('g2', 'dev', true);
+    for (const guildId of ['g1', 'g2']) await addFeed(guildId, 'jira', 'SD', 'c1');
+    const send = (guildId: string, i: number) => ingest({ id: `jira:${i}`, guildId, bodyHash: `hash-${i}` }, [event(i)]);
+    // The first one is taken right away and doesn't wait.
+    const results = await Promise.allSettled([...Array.from({ length: 302 }, (_, i) => send('g1', i)), send('g2', 1)]);
+    expect(results.map((r) => r.status).lastIndexOf('rejected')).toBe(301);
+    expect(results.filter((r) => r.status === 'rejected')).toHaveLength(1);
+    expect(await prisma.feedEvent.count({ where: { guildId: 'g1' } })).toBe(301);
+  }, 30_000);
 });

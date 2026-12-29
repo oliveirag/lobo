@@ -120,8 +120,9 @@ Each server has its own webhook address and secret for GitHub, and another for J
 away, so use it if they leak, then update every repo, or the webhook in Jira. If a server had feeds from before each server
 got its own webhook, run it once for each source to connect them.
 
-Each server can receive 300 deliveries a minute from each source, up to 5 MB each and 30 MB together. GitHub doesn't resend what
-lobo refuses. Jira resends only when lobo is busy or broken, up to five times, minutes apart.
+Each server can receive 300 deliveries a minute from each source, up to 5 MB each and 30 MB together. At most 300 of a server's
+deliveries can wait to be stored. GitHub doesn't resend what lobo refuses. Jira resends only when lobo is busy or broken, up to
+five times, minutes apart.
 
 lobo stores at most 2,000 changes a day for each server, GitHub and Jira together. A day starts at midnight UTC, and a Jira update
 with ten changes counts as ten. What comes after that isn't posted and doesn't count in `/progress`. Stored activity is deleted
