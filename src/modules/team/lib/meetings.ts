@@ -47,6 +47,8 @@ export interface RemindPayload {
 
 export interface NextPayload {
   meetingId: number;
+  /** The copy lobo made of this meeting for its next date. Without it, any meeting like it could be taken for the copy. */
+  copyId?: number;
 }
 
 async function scheduleMeetingJobs(meeting: SdMeeting, now: Date, db: Prisma.TransactionClient): Promise<void> {
@@ -67,14 +69,14 @@ export async function createMeeting(input: MeetingInput, now = new Date()): Prom
   if (!title) throw new UserError('Give the meeting a name.');
   if (input.startsAt.getTime() <= now.getTime()) throw new UserError("That time's already passed.");
   if (input.durationMin < 5 || input.durationMin > 600) throw new UserError('Length has to be 5 to 600 minutes.');
-  return prisma.$transaction(async (tx) => {
-    // `isEnded` compares createdAt with other dates from this clock, so it isn't left to the database.
-    const meeting = await tx.sdMeeting.create({
-      data: { ...input, title, location: input.location?.trim().slice(0, 100) || null, createdAt: now },
-    });
-    await scheduleMeetingJobs(meeting, now, tx);
-    return meeting;
-  });
+  const location = input.location?.trim().slice(0, 100) || null;
+  return prisma.$transaction((tx) => saveMeeting({ ...input, title, location }, now, tx));
+}
+
+async function saveMeeting(input: MeetingInput, now: Date, db: Prisma.TransactionClient): Promise<SdMeeting> {
+  const meeting = await db.sdMeeting.create({ data: input });
+  await scheduleMeetingJobs(meeting, now, db);
+  return meeting;
 }
 
 const who = (rsvps: SdRsvp[], status: RsvpStatus): string => {
@@ -225,15 +227,17 @@ function nextDate(meeting: SdMeeting, timeZone: string, now: Date): Date {
   return startsAt;
 }
 
-/** Whether a copy of this meeting up to its next date was cancelled, which ends the series. */
-async function isEnded({ guildId, channelId, title, createdBy, startsAt }: SdMeeting, next: Date): Promise<boolean> {
-  // lobo only makes a copy once the meeting started, and keeps who set it up. Others are meetings with the same name.
-  const copies = {
-    guildId, channelId, title, createdBy, weekly: true,
-    createdAt: { gte: startsAt }, startsAt: { gt: startsAt, lte: next }, cancelledAt: { not: null },
-  };
-  return (await prisma.sdMeeting.count({ where: copies })) > 0;
+/** What the jobs that keep a weekly meeting going have saved. A crash while Team tools is off can leave two of them. */
+async function nextJobs({ id, guildId }: SdMeeting, db: Prisma.TransactionClient = prisma) {
+  // The type starts with "missed:" if the job came due while lobo was out of the server.
+  const jobs = await db.job.findMany({ where: { guildId, type: { endsWith: JOBS.meetingNext } } });
+  const own = jobs.map((job) => ({ ...job, next: JSON.parse(job.payload) as NextPayload })).filter((job) => job.next.meetingId === id);
+  return { jobs: own, copyId: own.find((job) => job.next.copyId !== undefined)?.next.copyId };
 }
+
+/** Whether a copy is still waiting for its post. Once it's posted or started, its own job keeps the meeting going. */
+const needsPost = (copy: SdMeeting | null, now: Date): copy is SdMeeting =>
+  copy !== null && !copy.cancelledAt && !copy.messageId && copy.startsAt > now;
 
 /**
  * Keeps a weekly meeting going without a post, by trying again on its next date. `wakeWeekly` brings that forward once
@@ -242,13 +246,12 @@ async function isEnded({ guildId, channelId, title, createdBy, startsAt }: SdMee
 export async function parkWeekly(meetingId: number, timeZone: string, now = new Date()): Promise<void> {
   const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
   if (!meeting?.weekly || meeting.cancelledAt) return;
-  const { guildId } = meeting;
+  const { jobs, copyId } = await nextJobs(meeting);
+  if (copyId !== undefined && !needsPost(await prisma.sdMeeting.findUnique({ where: { id: copyId } }), now)) return;
   const runAt = nextDate(meeting, timeZone, now);
-  if (await isEnded(meeting, runAt)) return;
-  const next: NextPayload = { meetingId };
-  const payload = JSON.stringify(next);
-  const parked = await prisma.job.findFirst({ where: { type: JOBS.meetingNext, guildId, runAt, payload, status: 'pending' } });
-  if (!parked) await scheduleJob(JOBS.meetingNext, runAt, next, guildId);
+  if (jobs.some((job) => job.status === 'pending' && job.runAt.getTime() === runAt.getTime())) return;
+  const next: NextPayload = { meetingId, copyId };
+  await scheduleJob(JOBS.meetingNext, runAt, next, meeting.guildId);
 }
 
 /** Makes the weekly meetings of a server that waited while Team tools was off go on now. */
@@ -267,8 +270,8 @@ export async function wakeWeekly(guildId: string): Promise<void> {
 }
 
 /**
- * Creates and posts next week's copy of a weekly meeting, or the next one still ahead if that's over too. Idempotent: a copy
- * that already exists is only posted if its message never went out, and one that was cancelled isn't made again.
+ * Creates and posts next week's copy of a weekly meeting, or the next one still ahead if that's over too. Safe to repeat: a
+ * meeting gets one copy, which is only posted if its message never went out, and isn't made again if it was cancelled.
  */
 export async function rollWeekly(
   client: Client,
@@ -276,28 +279,20 @@ export async function rollWeekly(
   timeZone: string,
   now = new Date(),
 ): Promise<SdMeeting | null> {
-  const meeting = await prisma.sdMeeting.findUnique({ where: { id: meetingId } });
-  if (!meeting?.weekly || meeting.cancelledAt) return null;
-  const startsAt = nextDate(meeting, timeZone, now);
-  let next = await prisma.sdMeeting.findFirst({
-    where: { guildId: meeting.guildId, title: meeting.title, startsAt, cancelledAt: null },
+  const copy = await prisma.$transaction(async (tx) => {
+    const meeting = await tx.sdMeeting.findUnique({ where: { id: meetingId } });
+    if (!meeting?.weekly || meeting.cancelledAt) return null;
+    const { jobs, copyId } = await nextJobs(meeting, tx);
+    if (copyId !== undefined) return tx.sdMeeting.findUnique({ where: { id: copyId } });
+    const { guildId, channelId, title, location, durationMin, weekly, createdBy } = meeting;
+    const startsAt = nextDate(meeting, timeZone, now);
+    const made = await saveMeeting({ guildId, channelId, title, location, startsAt, durationMin, weekly, createdBy }, now, tx);
+    for (const { id, next } of jobs) {
+      const payload: NextPayload = { ...next, copyId: made.id };
+      await tx.job.updateMany({ where: { id }, data: { payload: JSON.stringify(payload) } });
+    }
+    return made;
   });
-  if (!next) {
-    if (await isEnded(meeting, startsAt)) return null;
-    next = await createMeeting(
-      {
-        guildId: meeting.guildId,
-        channelId: meeting.channelId,
-        title: meeting.title,
-        location: meeting.location,
-        startsAt,
-        durationMin: meeting.durationMin,
-        weekly: true,
-        createdBy: meeting.createdBy,
-      },
-      now,
-    );
-  }
-  if (next.messageId) return next;
-  return (await publishMeeting(client, next)) ?? next;
+  if (!needsPost(copy, now)) return copy;
+  return (await publishMeeting(client, copy)) ?? copy;
 }

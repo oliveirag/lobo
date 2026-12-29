@@ -5,7 +5,7 @@ import { clearGuildConfigCache } from '../src/core/guildConfig.js';
 import { buildRegistry, loadModules } from '../src/core/loader.js';
 import { prisma } from '../src/db.js';
 import { buttonIn, startBot, type TestBot } from './bot.js';
-import { apiError, type FakeServer } from './discord.js';
+import { apiError, type FakeMember, type FakeServer } from './discord.js';
 
 /** Runs right before each query. */
 const step = vi.hoisted(() => ({ before: null as (() => Promise<void>) | null }));
@@ -246,10 +246,10 @@ describe('Team tools turned off for a while', () => {
   /** Someone new each time, because some commands make people wait. */
   const run = async (server: FakeServer, command: string, options = {}) => (await bot.command(manager(server), command, options)).text;
   const turn = (server: FakeServer, on: boolean) => run(server, `config modules ${on ? 'enable' : 'disable'}`, { module: 'team' });
-  const texts = (server: FakeServer) => server.channel('general').sent.map((m) => m.text);
+  const texts = (server: FakeServer, channel = 'general') => server.channel(channel).sent.map((m) => m.text);
   /** The days of the meetings posted so far, counted from January 1. They all start at 15:00 in New York. */
-  const posted = (server: FakeServer) =>
-    texts(server).flatMap((text) => {
+  const posted = (server: FakeServer, channel?: string) =>
+    texts(server, channel).flatMap((text) => {
       const [, seconds] = /<t:(\d+):F>/.exec(text) ?? [];
       // Rounded, because the clocks change in March.
       return seconds ? [Math.round((Number(seconds) * 1000 - Date.parse('2029-12-31T20:00:00Z')) / 86_400_000)] : [];
@@ -422,6 +422,141 @@ describe('Team tools turned off for a while', () => {
     for (const day of [8, 15]) await goTo(day);
     // Ana's cancelled post is still there.
     expect(posted(a)).toEqual([8, 15, 15, 22]);
+  });
+
+  describe('while another meeting has the same name and time', () => {
+    const create = async (member: FakeMember, date: string, options = {}) =>
+      (await bot.command(member, 'meeting create', { title: 'Sync', date, time: '3pm', ...options })).text;
+
+    it.each([
+      ['a one-off', false, [15]],
+      ['a weekly one', true, [15, 22, 29]],
+    ])('goes on next to %s in another channel from someone else', async (_what, repeats, others) => {
+      for (const server of [a, b]) await weekly(server);
+      await create(a.member('ana'), '2030-01-15', { weekly: repeats, channel: a.channel('design') });
+      for (const day of [8, 15, 22]) await goTo(day);
+      expect([posted(a), posted(a, 'design')]).toEqual([[8, 15, 22, 29], others]);
+      expect(events(a)).toBe(4 + others.length);
+      expect([posted(b), events(b)]).toEqual([[8, 15, 22, 29], 4]);
+    });
+
+    it.each([
+      ['from the same date', '2030-01-08', [8, 8, 15, 15, 22, 22, 29, 29]],
+      ['from the next date', '2030-01-15', [8, 15, 15, 22, 22, 29, 29]],
+    ])('goes on next to a weekly one that is the same in everything, %s', async (_when, date, days) => {
+      const ana = a.member('ana');
+      await create(ana, '2030-01-08', { weekly: true });
+      await create(ana, date, { weekly: true });
+      for (const day of [8, 15, 22]) await goTo(day);
+      expect([posted(a).sort((x, y) => x - y), events(a)]).toEqual([days, days.length]);
+    });
+
+    it('goes on next to one that was off or out of the server at the same time', async () => {
+      const ana = a.member('ana');
+      for (let i = 0; i < 2; i++) await create(ana, '2030-01-08', { weekly: true });
+      await turn(a, false);
+      await goTo(8);
+      await goTo(16);
+      await turn(a, true);
+      await goTo(16);
+      expect(posted(a)).toEqual([8, 8, 22, 22]);
+
+      await bot.removedFrom(a);
+      await goTo(30);
+      await bot.addedTo(a);
+      await goTo(30);
+      await goTo(36);
+      expect([posted(a), events(a)]).toEqual([[8, 8, 22, 22, 36, 36, 43, 43], 8]);
+    });
+
+    /** Next week's copy is saved, but Discord is down and lobo can't post it. */
+    const failToPost = async () => {
+      await goTo(8, '19:55'); // Past the reminders, which would fail too.
+      a.channel('general').failWith = new Error('Discord is down');
+      await goTo(8);
+      expect(bot.errors.splice(0)).toHaveLength(1);
+      a.channel('general').failWith = null;
+    };
+    /** The scheduler tries a failed job again a minute later. Here it only gets one try. */
+    const tryAgain = async () => {
+      await prisma.job.updateMany({ where: { status: { in: ['failed', 'running'] } }, data: { status: 'pending' } });
+      await goTo(8, '20:01');
+    };
+    const newest = (member: FakeMember) =>
+      bot.command(member, 'meeting cancel', { id: Number(/Meeting #(\d+)/.exec(texts(a).at(-1)!)![1]) });
+
+    it.each([
+      ['before lobo went on', false],
+      ['while lobo tries to post again', true],
+    ])('never takes a meeting that someone creates by hand for its own, %s', async (_when, fails) => {
+      for (const cancelled of [false, true]) {
+        await bot.stop();
+        vi.setSystemTime(new Date('2030-01-07T15:00:00Z'));
+        bot = await startBot();
+        a = bot.server('Alpha');
+        await bot.turnOn(a, 'team');
+        const ana = a.member('ana');
+        await create(ana, '2030-01-08', { weekly: true });
+        if (fails) await failToPost();
+        else vi.setSystemTime(new Date('2030-01-08T20:00:00Z'));
+        await create(ana, '2030-01-15', { weekly: true });
+        if (cancelled) await newest(ana);
+        await tryAgain();
+        await goTo(15);
+        // A cancelled post is still there.
+        expect([cancelled, posted(a)]).toEqual([cancelled, cancelled ? [8, 15, 15, 22] : [8, 15, 15, 22, 22]]);
+      }
+    });
+
+    it('ends only the one whose next copy is cancelled', async () => {
+      const ana = a.member('ana');
+      for (let i = 0; i < 2; i++) await create(ana, '2030-01-08', { weekly: true });
+      await goTo(8);
+      await newest(ana);
+      for (const day of [15, 22]) await goTo(day);
+      expect([posted(a), events(a)]).toEqual([[8, 8, 15, 15, 22, 29], 5]);
+    });
+  });
+
+  it.each([
+    ['on', false],
+    ['off', true],
+  ])("makes and posts next week's copy once with Team tools %s, no matter where lobo stops", async (_what, off) => {
+    let stops = 0;
+    for (let query = 1; ; query++) {
+      await bot.stop();
+      vi.setSystemTime(new Date('2030-01-07T15:00:00Z'));
+      bot = await startBot();
+      a = bot.server('Alpha');
+      await bot.turnOn(a, 'team');
+      await weekly(a);
+      if (off) await turn(a, false);
+      await goTo(8, '19:55');
+
+      let left = query;
+      step.before = async () => {
+        if (--left <= 0) throw new Error('lobo stopped');
+      };
+      await goTo(8).catch(() => {});
+      const stopped = left <= 0;
+      step.before = null;
+      bot.errors.splice(0);
+      if (!stopped) break;
+      stops++;
+      // Discord took the post, but lobo stopped before he saved that. He can't tell, so he posts it again.
+      const unsaved = posted(a).length > 1 && !(await prisma.sdMeeting.count({ where: { startsAt: { gt: new Date() }, messageId: { not: null } } }));
+
+      await prisma.job.updateMany({ where: { status: 'running' }, data: { status: 'pending' } });
+      await goTo(8, '20:01');
+      if (off) await turn(a, true);
+      await goTo(8, '20:02');
+      expect([query, posted(a)]).toEqual([query, unsaved ? [8, 15, 15] : [8, 15]]);
+      expect((await run(a, 'meeting list')).match(/#\d+/g)).toHaveLength(1);
+      await goTo(15);
+      expect([query, posted(a).slice(-2)]).toEqual([query, [15, 22]]);
+    }
+    // Enough to have been there for each part of it.
+    expect(stops).toBeGreaterThan(8);
   });
 
   it('closes a standup without its summary', async () => {
