@@ -383,8 +383,9 @@ export class TestBot {
   /**
    * Runs every job due at `at`, once, with the clock set to that moment.
    * A failed job counts as an error right away instead of retrying.
+   * Pass `batchSize: undefined` to stop at as many as lobo runs at once for real.
    */
-  async runDueJobs(at = new Date()): Promise<number> {
+  async runDueJobs(at = new Date(), { batchSize }: { batchSize?: number } = { batchSize: 10_000 }): Promise<number> {
     if (this.runningJobs) throw new Error('Due jobs are already running');
     this.runningJobs = true;
     const handlers = this.registry.modules.flatMap((m) => m.jobs);
@@ -394,7 +395,7 @@ export class TestBot {
       client: this.discord,
       serverIds: () => this.client.guilds.cache.keys(),
       maxAttempts: 1,
-      batchSize: 10_000,
+      batchSize,
     });
     const pinned = vi.getMockedSystemTime();
     vi.setSystemTime(at);

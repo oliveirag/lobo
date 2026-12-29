@@ -126,6 +126,81 @@ describe('Scheduler', () => {
     expect(() => make([handler, handler])).toThrow(/Duplicate job handler/);
   });
 
+  /** A handler whose jobs all start and then wait for `release`. */
+  function gated() {
+    const started: unknown[] = [];
+    let release: () => void = () => {};
+    const gate = new Promise<void>((resolve) => (release = resolve));
+    const handler: JobHandler = {
+      type: 'test.slow',
+      run: async (payload) => {
+        started.push(payload);
+        await gate;
+      },
+    };
+    return { handler, started, release: () => release() };
+  }
+  const statuses = async () => (await prisma.job.findMany({ orderBy: { id: 'asc' } })).map((j) => j.status);
+
+  it("runs a job that comes due while another server's is still running, but not two of one server", async () => {
+    const { handler, started, release } = gated();
+    const scheduler = make([handler]);
+    await scheduleJob('test.slow', secondsFrom(-2), 'first', 'g1');
+    const first = scheduler.tick();
+    await vi.waitFor(() => expect(started).toEqual(['first']));
+
+    await scheduleJob('test.slow', secondsFrom(-1), 'same server', 'g1');
+    await scheduleJob('test.slow', secondsFrom(-1), 'other server', 'g2');
+    await scheduleJob('test.slow', secondsFrom(-1), 'no server');
+    const second = scheduler.tick();
+    await vi.waitFor(() => expect(started).toHaveLength(3));
+    expect(started).not.toContain('same server');
+
+    release();
+    expect([await first, await second]).toEqual([1, 2]);
+    expect(await scheduler.tick()).toBe(1);
+    expect(started.at(-1)).toBe('same server');
+  });
+
+  it('runs jobs of at most 10 servers at the same time, and gives the next free place to a server that had none', async () => {
+    const started: string[] = [];
+    const finish: (() => void)[] = [];
+    const handler: JobHandler = {
+      type: 'test.slow',
+      run: (payload) =>
+        new Promise((resolve) => {
+          started.push(String(payload));
+          finish.push(resolve);
+        }),
+    };
+    for (let i = 0; i < 11; i++) for (const n of [1, 2]) await scheduleJob('test.slow', secondsFrom(-9 + n), `g${i} job ${n}`, `g${i}`);
+    const run = make([handler]).tick();
+    await vi.waitFor(() => expect(started).toHaveLength(10));
+    const waiting = Array.from({ length: 11 }, (_, i) => `g${i} job 1`).find((name) => !started.includes(name))!;
+    finish[0]!();
+    await vi.waitFor(() => expect(started).toHaveLength(11));
+    expect(started[10]).toBe(waiting);
+
+    for (let i = 1; i < 22; i++) {
+      await vi.waitFor(() => expect(finish.length).toBeGreaterThan(i));
+      finish[i]!();
+    }
+    expect(await run).toBe(22);
+  });
+
+  it('leaves what is still waiting pending when it stops', async () => {
+    const { handler, started, release } = gated();
+    for (const n of [1, 2, 3]) await scheduleJob('test.slow', secondsFrom(-4 + n), n, 'g1');
+    const scheduler = new Scheduler({ handlers: [handler], log: silentLog(), intervalMs: 10, client });
+    scheduler.start();
+    await vi.waitFor(() => expect(started).toEqual([1]));
+    const stopping = scheduler.stop();
+    release();
+    await stopping;
+    expect(started).toEqual([1]);
+    expect(await statuses()).toEqual(['done', 'pending', 'pending']);
+  });
+
   it('waits for an in-flight tick before stop resolves', async () => {
     let started = false;
     let release: () => void = () => {};
