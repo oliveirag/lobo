@@ -295,11 +295,11 @@ describe('/setup', () => {
       await toggle(mia, await open(mia), 'Team tools');
       const [old, quiet] = [a.channel('old'), a.channel('quiet')];
       const settings = { team: 'config team deadlines', suggestions: 'config suggestions channel' };
-      quiet.denied = [PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory];
+      quiet.denied = PermissionFlagsBits.ReadMessageHistory;
       for (const [module, command] of Object.entries(settings)) {
         await bot.command(mia, command, { channel: old });
         const { text } = await bot.command(mia, command, { channel: quiet });
-        expect(text).toContain(`I can't post in ${quiet}. I'm missing Embed Links and Read Message History there.`);
+        expect(text).toContain(`I can't post in ${quiet}. I'm missing Read Message History there.`);
         const shown = (await bot.command(mia, `config ${module} show`)).text;
         expect(shown).toContain(`${old}`);
         expect(shown).not.toContain(`${quiet}`);

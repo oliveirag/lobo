@@ -2,8 +2,9 @@ import { ChannelType, MessageFlags } from 'discord.js';
 import { configSection } from '../../core/define.js';
 import { info, ok } from '../../core/embeds.js';
 import { UserError } from '../../core/errors.js';
-import { EDIT_PERMISSIONS, whyNot } from '../../core/post.js';
+import { whyCantPost } from '../../core/post.js';
 import { prisma } from '../../db.js';
+import { channelPermissions } from './lib/publish.js';
 
 export default configSection({
   build: (g) =>
@@ -29,8 +30,8 @@ export default configSection({
     if (sub === 'channel') {
       const channel = interaction.options.getChannel('channel', true, [ChannelType.GuildText]);
       const threads = interaction.options.getBoolean('threads') ?? true;
-      const problem = whyNot(channel, threads ? [...EDIT_PERMISSIONS, 'CreatePublicThreads'] : EDIT_PERMISSIONS);
-      if (problem && !whyNot(channel, EDIT_PERMISSIONS)) {
+      const problem = whyCantPost(channel, channelPermissions(threads));
+      if (problem && !whyCantPost(channel, channelPermissions(false))) {
         throw new UserError(`I can't open threads in ${channel}. Allow Create Public Threads there, or set \`threads\` to false.`);
       }
       if (problem) throw new UserError(problem);

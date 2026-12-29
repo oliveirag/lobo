@@ -14,7 +14,7 @@ import {
 } from 'discord.js';
 import { info } from '../../../core/embeds.js';
 import { chooseModule, getDisabledModules, isModuleEnabled } from '../../../core/guildConfig.js';
-import { list, whyNot } from '../../../core/post.js';
+import { joinWords, whyCantPost } from '../../../core/post.js';
 import type { LoadedModule, Registry, SetupChannel } from '../../../core/types.js';
 import type { Env } from '../../../env.js';
 
@@ -62,11 +62,11 @@ async function channelStatus({ what, current, permissions }: SetupChannel, guild
   if (channels.length === 0) return { ids: [], text: `${what} lost their channel, so they don't post. Pick a new one.` };
 
   const needed = await permissions(guild.id);
-  const working = channels.filter((c) => !whyNot(c, needed));
+  const working = channels.filter((c) => !whyCantPost(c, needed));
   const lines = [
-    ...(working.length > 0 ? [`${what} post in ${list(working.map(String))}.`] : []),
+    ...(working.length > 0 ? [`${what} post in ${joinWords(working.map(String))}.`] : []),
     ...channels.flatMap((c) => {
-      const problem = whyNot(c, needed);
+      const problem = whyCantPost(c, needed);
       return problem ? [`✕ ${problem}`] : [];
     }),
     ...(channels.length < saved.length ? ['✕ Another channel they used is gone.'] : []),
@@ -171,7 +171,7 @@ export async function chooseChannel(visit: Visit, name: string, channelId: strin
   // Only this server's own channels, whatever the click says. That comes first, so nothing is said about any other.
   const channel = guild.channels.cache.get(channelId);
   const found = channel && setting.types.includes(channel.type) ? await lookUp(guild, channel) : 'gone';
-  const problem = channel && found !== 'gone' ? whyNot(channel, await setting.permissions(guild.id)) : null;
+  const problem = channel && found !== 'gone' ? whyCantPost(channel, await setting.permissions(guild.id)) : null;
   if (problem) return featureScreen(visit, name, `✕ ${problem} Fix that, then pick it again. Nothing changed.`);
   if (!channel || found !== 'here') return featureScreen(visit, name, "✕ I can't find that channel here. Pick another one.");
   await setting.choose(guild.client, guild.id, channel.id);

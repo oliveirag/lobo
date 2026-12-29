@@ -6,7 +6,7 @@ import { plain } from '../../dev/lib/text.js';
 export const MAX_MEMBERS = 25;
 
 const GITHUB_LOGIN = /^[a-z0-9](?:[a-z0-9-]{0,38})$/;
-/** Leaves out what an email may have in theory, but Discord reads as a link or Markdown: slashes, stars, pipes and the like. */
+/** Leaves out what an email may have in theory, but Discord reads as a link or Markdown: slashes, stars, pipes and the like. Underscores are common, so those stay. */
 const EMAIL = /^[\p{L}\p{N}.!#$%&'+=?^_{}-]{1,64}@(?:[\p{L}\p{N}-]{1,63}\.)+[\p{L}\p{N}-]{2,63}$/u;
 /** The most of an email that's shown, so a full team fits in one message. */
 const MAX_EMAIL_SHOWN = 60;

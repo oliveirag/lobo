@@ -68,6 +68,7 @@ export async function createMeeting(input: MeetingInput, now = new Date()): Prom
   if (input.startsAt.getTime() <= now.getTime()) throw new UserError("That time's already passed.");
   if (input.durationMin < 5 || input.durationMin > 600) throw new UserError('Length has to be 5 to 600 minutes.');
   return prisma.$transaction(async (tx) => {
+    // `isEnded` compares createdAt with other dates from this clock, so it isn't left to the database.
     const meeting = await tx.sdMeeting.create({
       data: { ...input, title, location: input.location?.trim().slice(0, 100) || null, createdAt: now },
     });
@@ -224,10 +225,12 @@ function nextDate(meeting: SdMeeting, timeZone: string, now: Date): Date {
   return startsAt;
 }
 
-/** Whether the copy for that date was cancelled, which ends the series. */
-async function isEnded({ guildId, title, startsAt }: SdMeeting, next: Date): Promise<boolean> {
+/** Whether a copy of this meeting up to its next date was cancelled, which ends the series. */
+async function isEnded({ guildId, channelId, title, startsAt }: SdMeeting, next: Date): Promise<boolean> {
   // lobo only makes a copy once the meeting started. One from before that is another meeting with the same name.
-  const copies = { guildId, title, startsAt: next, weekly: true, createdAt: { gte: startsAt }, cancelledAt: { not: null } };
+  const copies = {
+    guildId, channelId, title, weekly: true, createdAt: { gte: startsAt }, startsAt: { gt: startsAt, lte: next }, cancelledAt: { not: null },
+  };
   return (await prisma.sdMeeting.count({ where: copies })) > 0;
 }
 

@@ -8,7 +8,8 @@ import { getSettings } from '../lib/settings.js';
 
 const payloadSchema = z.object({ meetingId: z.number().int() });
 
-// Runs when a weekly meeting starts and posts next week's copy, so RSVPs open a week ahead.
+// Runs when a weekly meeting starts and posts next week's copy, so RSVPs open a week ahead. While Team tools is off, it
+// only waits for the next date.
 export default job({
   type: JOBS.meetingNext,
   missed: 'run',

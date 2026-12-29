@@ -4,7 +4,7 @@ import { configSection } from '../../core/define.js';
 import { info, ok } from '../../core/embeds.js';
 import { UserError } from '../../core/errors.js';
 import { log } from '../../core/log.js';
-import { EDIT_PERMISSIONS, POST_PERMISSIONS, whyNot } from '../../core/post.js';
+import { EDIT_PERMISSIONS, POST_PERMISSIONS, whyCantPost } from '../../core/post.js';
 import { prisma } from '../../db.js';
 import type { Env } from '../../env.js';
 import { signInUrl } from './lib/atlassian.js';
@@ -25,7 +25,7 @@ const DAY_CHOICES = ['Sunday', 'Monday', 'Tuesday', 'Wednesday', 'Thursday', 'Fr
 
 function postableChannel(interaction: ChatInputCommandInteraction<'cached'>, needed: PermissionsString[]) {
   const channel = interaction.options.getChannel('channel', true, [...TEXT_CHANNELS]);
-  const problem = whyNot(channel, needed);
+  const problem = whyCantPost(channel, needed);
   if (problem) throw new UserError(problem);
   return channel;
 }

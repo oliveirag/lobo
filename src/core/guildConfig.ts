@@ -35,6 +35,7 @@ export async function getDisabledModules(guildId: string, modules: readonly Modu
   return new Set(modules.filter((m) => !isOn(choices, m)).map((m) => m.name));
 }
 
+/** Only saves it. When a manager chooses, use `chooseModule`. */
 export async function setModuleEnabled(guildId: string, module: string, enabled: boolean): Promise<void> {
   await prisma.moduleChoice.upsert({
     where: { guildId_module: { guildId, module } },

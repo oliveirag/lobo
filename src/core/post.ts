@@ -17,13 +17,14 @@ export const EDIT_PERMISSIONS: PermissionsString[] = [...POST_PERMISSIONS, 'Read
 /** "ViewChannel" is "View Channel" in Discord's settings. */
 const readable = (permission: string): string => permission.replace(/(?<=[a-z])(?=[A-Z])/g, ' ');
 
-export const list = (items: string[]): string =>
+/** "a, b and c" */
+export const joinWords = (items: string[]): string =>
   items.length < 2 ? items.join('') : `${items.slice(0, -1).join(', ')} and ${items.at(-1)}`;
 
 /** Why lobo can't post in a channel, or null if he can. */
-export function whyNot(channel: GuildBasedChannel, needed: PermissionsString[]): string | null {
+export function whyCantPost(channel: GuildBasedChannel, needed: PermissionsString[]): string | null {
   const missing = channel.permissionsFor(channel.client.user)?.missing(needed) ?? needed;
-  return missing.length > 0 ? `I can't post in ${channel}. I'm missing ${list(missing.map(readable))} there.` : null;
+  return missing.length > 0 ? `I can't post in ${channel}. I'm missing ${joinWords(missing.map(readable))} there.` : null;
 }
 
 // Errors that retrying won't fix: the channel or message is gone, or the bot lost access.

@@ -371,7 +371,11 @@ describe('Team tools turned off for a while', () => {
     expect([texts(a).length, events(a)]).toEqual([2, 0]);
   });
 
-  it.each([false, true])("ends a series when next week's copy is cancelled before lobo could post it (turned off then: %s)", async (off) => {
+  it.each([
+    ['and he tries again right away', false, [9, 16]],
+    ['and Team tools is turned off until after its date', true, [9, 16]],
+    ['and he is offline until after its date', false, [16]],
+  ])("ends a series when next week's copy is cancelled before lobo could post it, %s", async (_when, off, days) => {
     await weekly(a);
     await goTo(8, '19:55'); // Past the reminders, which would fail too.
     a.channel('general').failWith = new Error('Discord is down');
@@ -386,7 +390,7 @@ describe('Team tools turned off for a while', () => {
     // The scheduler tries a failed job again a minute later. Here it only gets one try.
     await prisma.job.updateMany({ where: { status: 'failed' }, data: { status: 'pending' } });
     if (off) await turn(a, false);
-    for (const day of [9, 16]) await goTo(day);
+    for (const day of days) await goTo(day);
     if (off) await turn(a, true);
     for (const day of [17, 22]) await goTo(day);
     expect([posted(a), events(a)]).toEqual([[8], 1]);
@@ -413,6 +417,7 @@ describe('Team tools turned off for a while', () => {
       await run(server, 'standup open');
     }
     const post = a.channel('general').sent[0]!;
+    const { text } = post;
     await turn(a, false);
     await goTo(8, '13:00');
     expect(texts(a).filter((text) => text.includes('Standup summary'))).toEqual([]);
@@ -420,6 +425,7 @@ describe('Team tools turned off for a while', () => {
 
     await turn(a, true);
     await bot.runDueJobs();
+    expect(post.text).toBe(text);
     expect((await bot.click(a.member('ana'), buttonIn(post, 'Post standup'))).text).toContain('already closed');
     expect(texts(a).filter((text) => text.includes('Standup summary'))).toEqual([]);
   });

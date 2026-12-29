@@ -1,7 +1,11 @@
 import type { Suggestion } from '@prisma/client';
-import type { Client } from 'discord.js';
-import { editIn } from '../../../core/post.js';
+import type { Client, PermissionsString } from 'discord.js';
+import { EDIT_PERMISSIONS, editIn } from '../../../core/post.js';
 import { ANONYMOUS, renderSuggestion, tally, type Author } from './suggestions.js';
+
+/** What lobo needs in the suggestions channel. */
+export const channelPermissions = (threads: boolean): PermissionsString[] =>
+  threads ? [...EDIT_PERMISSIONS, 'CreatePublicThreads'] : EDIT_PERMISSIONS;
 
 export async function authorOf(client: Client, s: Pick<Suggestion, 'authorId' | 'anonymous'>): Promise<Author> {
   if (s.anonymous) return ANONYMOUS;

@@ -82,7 +82,7 @@ export default command({
 });
 ```
 
-To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({ name, title, description })`. The title is its name in `/setup`. Add `startsOff: true` to keep it off until a server turns it on. Put event handlers in `events/`, scheduled job handlers in `jobs/`, its `/config` section in `config.ts`, and its part of `/setup` in `setup.ts`.
+To add a module, create `src/modules/<name>/index.ts` that exports `moduleMeta({ name, title, description })`. The title is its name in `/setup`. Add `startsOff: true` to keep it off until a server turns it on, and `turnedOn` for what it does right after that. Put event handlers in `events/`, scheduled job handlers in `jobs/`, its `/config` section in `config.ts`, and its part of `/setup` in `setup.ts`.
 
 ## Deploy (Railway)
 
