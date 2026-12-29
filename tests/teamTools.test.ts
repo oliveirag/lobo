@@ -411,6 +411,19 @@ describe('Team tools turned off for a while', () => {
     expect(posted(a)).toEqual([8, 15, 15, 22]);
   });
 
+  it("goes on when someone else cancels their own meeting with the same name", async () => {
+    await weekly(a);
+    // Right when it starts, before lobo went on with it.
+    vi.setSystemTime(new Date('2030-01-08T20:00:00Z'));
+    const [ana, options] = [a.member('ana'), { title: 'Sync', date: '2030-01-15', time: '3pm', weekly: true }];
+    await bot.command(ana, 'meeting create', options);
+    const [, id] = /Meeting #(\d+)/.exec(texts(a).at(-1)!)!;
+    expect((await bot.command(ana, 'meeting cancel', { id: Number(id) })).text).toContain('is cancelled');
+    for (const day of [8, 15]) await goTo(day);
+    // Ana's cancelled post is still there.
+    expect(posted(a)).toEqual([8, 15, 15, 22]);
+  });
+
   it('closes a standup without its summary', async () => {
     for (const server of [a, b]) {
       await run(server, 'standup config', { channel: server.channel('general'), time: '9am' });
@@ -495,6 +508,7 @@ describe('/team link', () => {
     ['josé@müller.de', 'josé\\@müller.de'],
     // The same letters, written the way some Macs do.
     ['josé@müller.de'.normalize('NFD'), 'josé\\@müller.de'],
+    ['संपर्क@डाटामेल.भारत', 'संपर्क\\@डाटामेल.भारत'],
     ['<ana@acme.com>', 'ana\\@acme.com'],
     ['mailto:ana@acme.com', 'ana\\@acme.com'],
   ])('takes the email %j', async (jira, shown) => {

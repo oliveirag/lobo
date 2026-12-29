@@ -38,8 +38,8 @@ Run `/setup`. It needs Manage Server, and only you see it. Run it again whenever
    `/config roles autorole-add`.
 
 To stop something, untick it. lobo remembers its settings for when you turn it back on. Weekly meetings then go on with their next
-date, so to end one for good, use `/meeting cancel` before you turn Team tools off. Everything else is in `/config`, and
-`/config view` shows how what's on is set up.
+date, so to end one for good, cancel its next date with `/meeting cancel` before you turn Team tools off. A standup that's open closes
+without its summary. Everything else is in `/config`, and `/config view` shows how what's on is set up.
 
 ### When you remove lobo
 

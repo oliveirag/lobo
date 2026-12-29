@@ -226,10 +226,11 @@ function nextDate(meeting: SdMeeting, timeZone: string, now: Date): Date {
 }
 
 /** Whether a copy of this meeting up to its next date was cancelled, which ends the series. */
-async function isEnded({ guildId, channelId, title, startsAt }: SdMeeting, next: Date): Promise<boolean> {
-  // lobo only makes a copy once the meeting started. One from before that is another meeting with the same name.
+async function isEnded({ guildId, channelId, title, createdBy, startsAt }: SdMeeting, next: Date): Promise<boolean> {
+  // lobo only makes a copy once the meeting started, and keeps who set it up. Others are meetings with the same name.
   const copies = {
-    guildId, channelId, title, weekly: true, createdAt: { gte: startsAt }, startsAt: { gt: startsAt, lte: next }, cancelledAt: { not: null },
+    guildId, channelId, title, createdBy, weekly: true,
+    createdAt: { gte: startsAt }, startsAt: { gt: startsAt, lte: next }, cancelledAt: { not: null },
   };
   return (await prisma.sdMeeting.count({ where: copies })) > 0;
 }
