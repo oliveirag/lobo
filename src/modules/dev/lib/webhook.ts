@@ -40,6 +40,17 @@ function header(request: FastifyRequest, name: string): string | undefined {
   return Array.isArray(value) ? value[0] : value;
 }
 
+/** What lobo needs of a body, or 'invalid' if it isn't JSON. */
+function read(spec: WebhookSpec, request: FastifyRequest, body: Buffer): NormalizedEvent[] | null | 'invalid' {
+  let payload: unknown;
+  try {
+    payload = JSON.parse(body.toString('utf8'));
+  } catch {
+    return 'invalid';
+  }
+  return spec.normalize(payload, request);
+}
+
 /** Reads and stores a delivery whose signature was already checked. */
 async function store(
   spec: WebhookSpec,
@@ -53,14 +64,9 @@ async function store(
   if (!delivery) return reply.code(400).send({ error: `Missing ${spec.deliveryHeader}` });
   if (delivery.length > MAX_DELIVERY_ID) return reply.code(400).send({ error: `${spec.deliveryHeader} is too long` });
 
-  let payload: unknown;
-  try {
-    payload = JSON.parse(body.toString('utf8'));
-  } catch {
-    return reply.code(400).send({ error: 'Invalid JSON' });
-  }
-
-  const events = spec.normalize(payload, request);
+  // Read in a function of its own, so the parsed body, which can take 20 times its size, isn't kept while the delivery waits.
+  const events = read(spec, request, body);
+  if (events === 'invalid') return reply.code(400).send({ error: 'Invalid JSON' });
   if (events === null) return reply.code(200).send({ ok: true });
 
   try {

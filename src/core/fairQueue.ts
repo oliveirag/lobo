@@ -4,7 +4,7 @@ type Line = (() => Promise<void>)[];
 
 /**
  * Work waiting in one line per server. A server's own work runs in order, one after the other. Servers take turns, so one with
- * a long line can't hold up another. A line is gone as soon as it's empty.
+ * a long line can't hold up another. Nothing is kept of a server once its work is done.
  */
 export class FairQueue {
   /** The lines of servers that wait for their turn. The next one comes first. */
