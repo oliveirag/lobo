@@ -77,16 +77,24 @@ export class Scheduler {
   }
 
   /**
-   * Jobs marked running when the process died never finished. Re-queue them, unless they already
-   * used every attempt (a job that keeps crashing the process would otherwise loop forever). The next run starts with them,
-   * one by one: if one of them crashes the process again, it's the only one that loses another attempt.
+   * Jobs marked running when the process died never finished, so they run again. The next run starts with them, one by one.
+   * If a job was alone, the crash counts as its attempt, and after the last one it's failed: otherwise a job that keeps
+   * crashing the process would do so forever. If several were running, any of them could be to blame, so it counts for none.
    */
   async recoverStale(): Promise<{ requeued: number; failed: number }> {
+    const running = await prisma.job.findMany({ where: { status: 'running' }, select: { id: true } });
+    this.interrupted = running.map((job) => job.id);
+    if (running.length > 1) {
+      const { count } = await prisma.job.updateMany({
+        where: { status: 'running' },
+        data: { status: 'pending', attempts: { decrement: 1 } },
+      });
+      return { requeued: count, failed: 0 };
+    }
     const failed = await prisma.job.updateMany({
       where: { status: 'running', attempts: { gte: this.opts.maxAttempts ?? 3 } },
       data: { status: 'failed', lastError: 'Interrupted by a restart too many times' },
     });
-    this.interrupted = (await prisma.job.findMany({ where: { status: 'running' }, select: { id: true } })).map((j) => j.id);
     const requeued = await prisma.job.updateMany({ where: { status: 'running' }, data: { status: 'pending' } });
     return { requeued: requeued.count, failed: failed.count };
   }
@@ -109,12 +117,14 @@ export class Scheduler {
     return recovered + (await Promise.all(attempts)).filter(Boolean).length;
   }
 
-  /** Runs the jobs of `interrupted` one by one, with nothing next to them. Returns how many were attempted. */
+  /** Runs the jobs of `interrupted` one by one, before any other job starts. Returns how many were attempted. */
   private async runInterrupted(): Promise<number> {
-    const ids = this.interrupted.splice(0);
-    if (ids.length === 0) return 0;
+    if (this.interrupted.length === 0) return 0;
+    const where = { ...(await this.due()), id: { in: this.interrupted } };
+    const jobs = await prisma.job.findMany({ where, orderBy: OLDEST_FIRST });
+    this.interrupted = [];
     let attempted = 0;
-    for (const job of await prisma.job.findMany({ where: { ...(await this.due()), id: { in: ids } }, orderBy: OLDEST_FIRST })) {
+    for (const job of jobs) {
       if (await this.attempt(job)) attempted++;
     }
     return attempted;
