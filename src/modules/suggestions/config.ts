@@ -2,8 +2,8 @@ import { ChannelType, MessageFlags } from 'discord.js';
 import { configSection } from '../../core/define.js';
 import { info, ok } from '../../core/embeds.js';
 import { UserError } from '../../core/errors.js';
+import { EDIT_PERMISSIONS, whyNot } from '../../core/post.js';
 import { prisma } from '../../db.js';
-import { canPost } from '../dev/lib/feeds.js';
 
 export default configSection({
   build: (g) =>
@@ -28,14 +28,10 @@ export default configSection({
 
     if (sub === 'channel') {
       const channel = interaction.options.getChannel('channel', true, [ChannelType.GuildText]);
-      const me = interaction.client.user;
-      if (!canPost(channel.permissionsFor(me))) {
-        throw new UserError(`I can't post in ${channel}. I need View Channel, Send Messages, and Embed Links there.`);
-      }
       const threads = interaction.options.getBoolean('threads') ?? true;
-      if (threads && !channel.permissionsFor(me)?.has('CreatePublicThreads')) {
-        throw new UserError(`I need Create Public Threads in ${channel}, or set threads to false.`);
-      }
+      const cantPost = whyNot(channel, EDIT_PERMISSIONS);
+      const problem = threads ? whyNot(channel, [...EDIT_PERMISSIONS, 'CreatePublicThreads']) : cantPost;
+      if (problem) throw new UserError(cantPost ? problem : `${problem} Allow that, or set \`threads\` to false.`);
       await prisma.suggestionSettings.upsert({
         where: { guildId },
         create: { guildId, channelId: channel.id, threads },

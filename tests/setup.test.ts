@@ -291,6 +291,41 @@ describe('/setup', () => {
       expect(a.channel('quiet').sent).toEqual([]);
     });
 
+    it('asks for the same in /config, and keeps the old channel', async () => {
+      await toggle(mia, await open(mia), 'Team tools');
+      const [old, quiet] = [a.channel('old'), a.channel('quiet')];
+      const settings = { team: 'config team deadlines', suggestions: 'config suggestions channel' };
+      quiet.denied = [PermissionFlagsBits.EmbedLinks, PermissionFlagsBits.ReadMessageHistory];
+      for (const [module, command] of Object.entries(settings)) {
+        await bot.command(mia, command, { channel: old });
+        const { text } = await bot.command(mia, command, { channel: quiet });
+        expect(text).toContain(`I can't post in ${quiet}. I'm missing Embed Links and Read Message History there.`);
+        const shown = (await bot.command(mia, `config ${module} show`)).text;
+        expect(shown).toContain(`${old}`);
+        expect(shown).not.toContain(`${quiet}`);
+      }
+      expect(quiet.sent).toEqual([]);
+
+      quiet.denied = [];
+      for (const command of Object.values(settings)) {
+        expect((await bot.command(mia, command, { channel: quiet })).text).toMatch(new RegExp(`^✓ .* ${quiet}`));
+      }
+    });
+
+    it('offers to go without threads in /config when only those are missing', async () => {
+      const ideas = a.channel('ideas');
+      ideas.denied = PermissionFlagsBits.CreatePublicThreads;
+      const refused = (await bot.command(mia, 'config suggestions channel', { channel: ideas })).text;
+      expect(refused).toContain("I'm missing Create Public Threads there. Allow that, or set `threads` to false.");
+      expect((await bot.command(mia, 'config suggestions show')).text).toContain('**Channel** off');
+      expect((await bot.command(mia, 'config suggestions channel', { channel: ideas, threads: false })).text).toContain(`Suggestions go to ${ideas}.`);
+
+      // Without threads, that wouldn't help.
+      ideas.denied = PermissionFlagsBits.ReadMessageHistory;
+      const other = (await bot.command(mia, 'config suggestions channel', { channel: ideas })).text;
+      expect(other).toMatch(/I'm missing Read Message History there\.$/);
+    });
+
     it('sends a new menu each time, so the same channel can be picked again', async () => {
       const panel = await openFeature(mia, await open(mia), 'Logs');
       const first = panel.channelMenu!;
