@@ -303,6 +303,8 @@ export class FakeMessage {
   }
 }
 
+const EVERYONE = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads];
+
 export class FakeChannel {
   readonly id = snowflake();
   readonly type = ChannelType.GuildText;
@@ -313,6 +315,8 @@ export class FakeChannel {
   rawPosition: number;
   /** What lobo isn't allowed to do here. */
   denied: PermissionResolvable = [];
+  /** What a member isn't allowed to do here, by their id. */
+  readonly deniedTo = new Map<string, PermissionResolvable>();
   private deleted = false;
   /** Set this to make lobo's next posts here fail. */
   failWith: Error | null = null;
@@ -366,11 +370,18 @@ export class FakeChannel {
     if (this.failWith) throw this.failWith;
     if (this.deleted || !this.guild.channels.cache.has(this.id)) throw apiError(RESTJSONErrorCodes.UnknownChannel);
     if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
-    if (!this.permissionsFor().has(PermissionFlagsBits.SendMessages)) throw apiError(RESTJSONErrorCodes.MissingPermissions);
+    const write = this.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
+    if (!this.permissionsFor().has(write)) throw apiError(RESTJSONErrorCodes.MissingPermissions);
     checkLimits(payload);
     return this.store(this.client.user, payload);
   }
   async sendTyping(): Promise<void> {}
+  /** A new thread in this channel. */
+  thread(name: string): FakeThread {
+    const thread = new FakeThread(this, name);
+    this.guild.channels.cache.set(thread.id, thread);
+    return thread;
+  }
   /** Someone deletes this channel, and lobo hears about it. */
   delete(): void {
     this.deleted = true;
@@ -382,8 +393,15 @@ export class FakeChannel {
     if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
     return this;
   }
-  permissionsFor(): PermissionsBitField {
+  /** Everyone can see and write in a new channel. Owners and administrators can do everything. */
+  permissionsFor(who: FakeUser | FakeMember = this.client.user): PermissionsBitField {
     const all = new PermissionsBitField(PermissionsBitField.All);
+    if (who.id !== this.client.user.id) {
+      const member = this.guild.members.cache.get(who.id);
+      if (!member) return new PermissionsBitField();
+      if (who.id === this.guild.ownerId || member.permissions.has(PermissionFlagsBits.Administrator)) return all;
+      return new PermissionsBitField([member.permissions, EVERYONE]).remove(this.deniedTo.get(who.id) ?? []);
+    }
     // Nothing can be denied to an administrator, so lobo isn't one where something is.
     return new PermissionsBitField(this.denied).bitfield ? all.remove(this.denied, PermissionFlagsBits.Administrator) : all;
   }
@@ -401,6 +419,25 @@ export class FakeChannel {
   }
   toString(): string {
     return `<#${this.id}>`;
+  }
+}
+
+/** Permissions are set on the channel it's in, like in Discord. */
+export class FakeThread extends FakeChannel {
+  locked = false;
+
+  constructor(
+    private readonly within: FakeChannel,
+    name: string,
+  ) {
+    super(within.guild, name);
+  }
+
+  override permissionsFor(who?: FakeUser | FakeMember): PermissionsBitField {
+    return this.within.permissionsFor(who);
+  }
+  override isThread(): boolean {
+    return true;
   }
 }
 

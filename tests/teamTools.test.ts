@@ -6,7 +6,7 @@ import { buildRegistry, loadModules } from '../src/core/loader.js';
 import { prisma } from '../src/db.js';
 import type { FakeJiraSite } from './atlassian.js';
 import { buttonIn, startBot, type TestBot } from './bot.js';
-import { apiError, type FakeMember, type FakeServer } from './discord.js';
+import { apiError, type FakeChannel, type FakeMember, type FakeServer } from './discord.js';
 
 /** Runs right before each query. */
 const step = vi.hoisted(() => ({ before: null as (() => Promise<void>) | null }));
@@ -618,6 +618,98 @@ describe('/meeting create without a Discord event', () => {
     expect(a.channel('general').sent).toHaveLength(1);
     expect(await create(b)).not.toContain('Discord event');
     expect(b.scheduledEvents.cache.size).toBe(1);
+  });
+});
+
+describe('/meeting create where the person may not be able to write', () => {
+  let bot: TestBot;
+  let a: FakeServer;
+  let b: FakeServer;
+
+  beforeEach(async () => {
+    bot = await startBot();
+    a = bot.server('Alpha');
+    b = bot.server('Beta');
+    for (const server of [a, b]) await bot.turnOn(server, 'team');
+  });
+  afterEach(() => bot.stop());
+
+  const create = (member: FakeMember, options = {}, channel?: FakeChannel) =>
+    bot.command(member, 'meeting create', { title: 'Sync', date: '2099-01-08', time: '3pm', ...options }, channel);
+  const nothingHappened = async () => {
+    expect([a, b].flatMap((s) => [...s.channels.cache.values()]).flatMap((c) => c.sent)).toEqual([]);
+    expect([a, b].map((s) => s.scheduledEvents.cache.size)).toEqual([0, 0]);
+    expect([await prisma.sdMeeting.count(), await prisma.job.count()]).toEqual([0, 0]);
+  };
+
+  const refusal = "✕ You can't post there. You need View Channel and Send Messages.";
+
+  it.each([
+    ['a picked channel they can only read', 'SendMessages', true],
+    ["a picked channel they can't see", 'ViewChannel', true],
+    ['the channel they are in, if they can only read it', 'SendMessages', false],
+  ] as const)('refuses %s, and saves nothing', async (_what, denied, picked) => {
+    const ana = a.member('ana');
+    const news = a.channel('news');
+    news.deniedTo.set(ana.id, denied);
+
+    for (const weekly of [false, true]) {
+      const reply = picked ? await create(ana, { channel: news, weekly }) : await create(ana, { weekly }, news);
+      expect(reply.ephemeral).toBe(true);
+      expect(reply.text).toBe(refusal);
+    }
+    await nothingHappened();
+  });
+
+  it('posts where they can write, also from a channel where they only read', async () => {
+    const ana = a.member('ana');
+    const news = a.channel('news');
+    news.deniedTo.set(ana.id, 'SendMessages');
+
+    expect((await create(ana, { channel: a.channel('design') }, news)).text).toContain('**Sync** is on for');
+    expect((await create(ana, { weekly: true })).text).toContain('**Sync** is on for');
+    expect((await create(a.member('al'), {}, news)).text).toContain('**Sync** is on for');
+    expect(['design', 'general', 'news'].map((name) => a.channel(name).sent.length)).toEqual([1, 1, 1]);
+    expect(a.channel('general').sent[0]!.text).toContain('Repeats weekly');
+  });
+
+  it('goes by Send Messages in Threads in a thread', async () => {
+    const [ana, al] = [a.member('ana'), a.member('al')];
+    const news = a.channel('news');
+    news.deniedTo.set(ana.id, 'SendMessagesInThreads');
+    news.deniedTo.set(al.id, 'SendMessages');
+    const thread = news.thread('plans');
+
+    const reply = await create(ana, {}, thread);
+    expect(reply.ephemeral).toBe(true);
+    expect(reply.text).toBe("✕ You can't post there. You need View Channel and Send Messages in Threads.");
+    await nothingHappened();
+
+    expect((await create(al, {}, thread)).text).toContain('**Sync** is on for');
+    expect(thread.sent).toHaveLength(1);
+  });
+
+  it('keeps a locked thread to those with Manage Threads', async () => {
+    const thread = a.channel('news').thread('plans');
+    thread.locked = true;
+
+    const reply = await create(a.member('ana'), {}, thread);
+    expect(reply.ephemeral).toBe(true);
+    expect(reply.text).toBe("✕ You can't post there. You need View Channel, Send Messages in Threads and Manage Threads.");
+    await nothingHappened();
+
+    const moderator = a.member('al', { permissions: PermissionFlagsBits.ManageThreads });
+    expect((await create(moderator, {}, thread)).text).toContain('**Sync** is on for');
+  });
+
+  it('says what lobo needs only to someone who can write there', async () => {
+    const ana = a.member('ana');
+    const news = a.channel('news');
+    news.denied = 'EmbedLinks';
+    expect((await create(ana, { channel: news })).text).toBe("✕ I can't post there. I need View Channel, Send Messages, and Embed Links.");
+    news.deniedTo.set(ana.id, 'ViewChannel');
+    expect((await create(ana, { channel: news })).text).toBe(refusal);
+    await nothingHappened();
   });
 });
 

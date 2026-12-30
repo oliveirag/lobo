@@ -4,16 +4,36 @@ import {
   MessageFlags,
   PermissionFlagsBits,
   SlashCommandBuilder,
+  type GuildMember,
+  type GuildTextBasedChannel,
 } from 'discord.js';
 import { command } from '../../../core/define.js';
 import { info, ok } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
+import { joinWords } from '../../../core/post.js';
 import { canPost } from '../../dev/lib/feeds.js';
 import { cancelMeeting, createMeeting, listUpcoming, publishMeeting } from '../lib/meetings.js';
 import { getSettings } from '../lib/settings.js';
 import { parseClock, parseDate, stamp, zonedTime } from '../lib/time.js';
 
 const TEXT_CHANNELS = [ChannelType.GuildText, ChannelType.GuildAnnouncement] as const;
+
+/**
+ * Throws unless this person could write in the channel themselves.
+ * Lists everything they need, not what's missing, so it doesn't tell a hidden channel from a read-only one.
+ */
+function requireWriter(channel: GuildTextBasedChannel, member: GuildMember): void {
+  const needed = new Map([[PermissionFlagsBits.ViewChannel, 'View Channel']]);
+  if (channel.isThread()) {
+    needed.set(PermissionFlagsBits.SendMessagesInThreads, 'Send Messages in Threads');
+    if (channel.locked) needed.set(PermissionFlagsBits.ManageThreads, 'Manage Threads');
+  } else {
+    needed.set(PermissionFlagsBits.SendMessages, 'Send Messages');
+  }
+  if (!channel.permissionsFor(member)?.has([...needed.keys()])) {
+    throw new UserError(`You can't post there. You need ${joinWords([...needed.values()])}.`);
+  }
+}
 
 export default command({
   data: new SlashCommandBuilder()
@@ -77,6 +97,7 @@ export default command({
     }
 
     const channel = interaction.options.getChannel('channel', false, [...TEXT_CHANNELS]) ?? interaction.channel;
+    if (channel) requireWriter(channel, interaction.member);
     if (!channel || !canPost(channel.permissionsFor(interaction.client.user))) {
       throw new UserError("I can't post there. I need View Channel, Send Messages, and Embed Links.");
     }
