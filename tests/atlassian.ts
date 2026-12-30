@@ -25,7 +25,7 @@ interface FakePerson {
   accountId: string;
   /** Their own name in Jira. */
   name?: string;
-  /** Keeps the email out of what Jira answers. Its docs say "null", and the other two are treated the same. */
+  /** Keeps the email out of what Jira answers. Its docs say both null and missing. */
   hides?: 'null' | 'missing' | 'empty';
   app?: boolean;
 }

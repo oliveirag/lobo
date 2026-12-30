@@ -182,7 +182,7 @@ lobo only gets read access, to what that person can see. Members only see sprint
 it. **Disconnect** deletes the saved login. If Jira stops accepting it, or nothing used it for 90 days, a manager has to
 sign in again.
 
-In `/team link`, a Jira profile link always works, also without Jira connected. An email works only if Jira shows lobo an
+In `/team link`, a Jira profile link works even without Jira connected. An email works only if Jira shows lobo an
 account with exactly that email. Atlassian hides most emails from apps, often all but the one of the person who connected
 Jira, so most people need the profile link. An email that doesn't match never replaces an account that is already linked.
 
