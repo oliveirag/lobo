@@ -702,11 +702,21 @@ describe('/meeting create where the person may not be able to write', () => {
     expect((await create(moderator, {}, thread)).text).toContain('**Sync** is on for');
   });
 
-  it('says what lobo needs only to someone who can write there', async () => {
+  it.each(['ViewChannel', 'SendMessages', 'EmbedLinks'] as const)('says what lobo needs when only he is missing %s', async (missing) => {
+    const news = a.channel('news');
+    news.denied = missing;
+    for (const [options, here] of [[{ channel: news }], [{}, news]] as const) {
+      const reply = await create(a.member('ana'), options, here);
+      expect(reply.ephemeral).toBe(true);
+      expect(reply.text).toBe("✕ I can't post there. I need View Channel, Send Messages, and Embed Links.");
+    }
+    await nothingHappened();
+  });
+
+  it('says what the person needs when both are missing something', async () => {
     const ana = a.member('ana');
     const news = a.channel('news');
     news.denied = 'EmbedLinks';
-    expect((await create(ana, { channel: news })).text).toBe("✕ I can't post there. I need View Channel, Send Messages, and Embed Links.");
     news.deniedTo.set(ana.id, 'ViewChannel');
     expect((await create(ana, { channel: news })).text).toBe(refusal);
     await nothingHappened();

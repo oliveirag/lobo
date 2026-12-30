@@ -97,7 +97,10 @@ export default command({
     }
 
     const channel = interaction.options.getChannel('channel', false, [...TEXT_CHANNELS]) ?? interaction.channel;
-    if (channel) requireWriter(channel, interaction.member);
+    // Discord doesn't tell lobo who can write in a channel he can't see, so then only his own problem counts.
+    if (channel?.permissionsFor(interaction.client.user)?.has(PermissionFlagsBits.ViewChannel)) {
+      requireWriter(channel, interaction.member);
+    }
     if (!channel || !canPost(channel.permissionsFor(interaction.client.user))) {
       throw new UserError("I can't post there. I need View Channel, Send Messages, and Embed Links.");
     }

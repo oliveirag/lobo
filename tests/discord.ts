@@ -393,14 +393,18 @@ export class FakeChannel {
     if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
     return this;
   }
-  /** Everyone can see and write in a new channel. Owners and administrators can do everything. */
+  /**
+   * Everyone can see and write in a new channel. Owners and administrators can do everything.
+   * For a channel lobo can't see, Discord only tells him that nobody else can see it either, true or not.
+   */
   permissionsFor(who: FakeUser | FakeMember = this.client.user): PermissionsBitField {
     const all = new PermissionsBitField(PermissionsBitField.All);
     if (who.id !== this.client.user.id) {
       const member = this.guild.members.cache.get(who.id);
       if (!member) return new PermissionsBitField();
       if (who.id === this.guild.ownerId || member.permissions.has(PermissionFlagsBits.Administrator)) return all;
-      return new PermissionsBitField([member.permissions, EVERYONE]).remove(this.deniedTo.get(who.id) ?? []);
+      const hidden = this.permissionsFor().has(PermissionFlagsBits.ViewChannel) ? [] : PermissionFlagsBits.ViewChannel;
+      return new PermissionsBitField([member.permissions, EVERYONE]).remove(this.deniedTo.get(who.id) ?? [], hidden);
     }
     // Nothing can be denied to an administrator, so lobo isn't one where something is.
     return new PermissionsBitField(this.denied).bitfield ? all.remove(this.denied, PermissionFlagsBits.Administrator) : all;
