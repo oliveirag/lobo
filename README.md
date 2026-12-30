@@ -182,6 +182,7 @@ it. **Disconnect** deletes the saved login. If Jira stops accepting it, or nothi
 sign in again.
 
 Without Jira connected, people can paste their Jira profile link into `/team link` instead of an email.
+An email that Jira can't match to exactly one person never replaces an account that is already linked.
 
 If you host lobo yourself, this also needs `ENCRYPTION_KEY` and `PUBLIC_URL` from above, and an app at
 [Atlassian](https://developer.atlassian.com/console/myapps/) (OAuth 2.0, resource-level access):

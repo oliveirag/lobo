@@ -4,6 +4,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { clearGuildConfigCache } from '../src/core/guildConfig.js';
 import { buildRegistry, loadModules } from '../src/core/loader.js';
 import { prisma } from '../src/db.js';
+import type { FakeJiraSite } from './atlassian.js';
 import { buttonIn, startBot, type TestBot } from './bot.js';
 import { apiError, type FakeServer } from './discord.js';
 
@@ -551,5 +552,108 @@ describe('/team link', () => {
   it("repeats what isn't a GitHub username as plain text", async () => {
     const { text } = await bot.command(manager(a), 'team link', { github: '[ana](https://evil.example)' });
     expect(text).toBe('✕ "\\[ana\\](https\\://evil.example)" isn\'t a GitHub username.');
+  });
+
+  describe('with an email that Jira looks up', () => {
+    const profile = `https://acme.atlassian.net/jira/people/${ACCOUNT}`;
+    let acme: FakeJiraSite;
+
+    beforeEach(async () => {
+      acme = bot.atlassian.site('Acme');
+      acme.people.push({ email: 'twins@acme.com', accountId: 'acc-1' }, { email: 'twins@acme.com', accountId: 'acc-2' });
+      await bot.connectJira(manager(a), { sites: [acme] });
+    });
+
+    it.each([
+      ['nobody', 'typo@acme.com'],
+      ['several people', 'twins@acme.com'],
+    ])("keeps the linked account when it matches %s, and says nothing changed", async (_, jira) => {
+      const ana = a.member('ana');
+      await bot.command(ana, 'team link', { github: 'ana', jira: profile });
+      const { text } = await bot.command(ana, 'team link', { jira });
+      expect(text).toBe(
+        `✕ Nothing changed. <@${ana.id}> · GitHub \`ana\` · Jira ✓\n` +
+          "Jira didn't match that email to exactly one person. I kept the Jira account that was already linked. " +
+          'To change it, paste your Jira profile link in `jira`.',
+      );
+      expect(await list()).toContain(`<@${ana.id}> · GitHub \`ana\` · Jira ✓`);
+    });
+
+    it("keeps the right person's account when a manager links them, and still saves the GitHub name", async () => {
+      const [ana, ben] = [a.member('ana'), a.member('ben')];
+      await bot.command(manager(a), 'team link', { member: ben, jira: profile });
+      const { text } = await bot.command(manager(a), 'team link', { member: ben, github: 'ben', jira: 'typo@acme.com' });
+      expect(text).toBe(
+        `✓ Linked. <@${ben.id}> · GitHub \`ben\` · Jira ✓\n` +
+          "Jira didn't match that email to exactly one person. I kept the Jira account that was already linked. " +
+          'To change it, paste their Jira profile link in `jira`.',
+      );
+
+      // Ana has no account to keep, so the email is saved, and Ben's account isn't involved.
+      const first = await bot.command(manager(a), 'team link', { member: ana, github: 'ana', jira: 'typo@acme.com' });
+      expect(first.text).toBe(
+        `✓ Linked. <@${ana.id}> · GitHub \`ana\` · Jira typo\\@acme.com (not matched yet)\n` +
+          "Jira didn't match that email to exactly one person. To count their Jira work now, paste their Jira profile link in `jira` instead.",
+      );
+      expect((await list()).split('\n').slice(-2)).toEqual([
+        `<@${ben.id}> · GitHub \`ben\` · Jira ✓`,
+        `<@${ana.id}> · GitHub \`ana\` · Jira typo\\@acme.com (not matched yet)`,
+      ]);
+    });
+
+    it('replaces the account with the one person it matches, in that server only', async () => {
+      const b = bot.server('Beta');
+      await bot.turnOn(b, 'team');
+      const ana = a.member('ana');
+      const inB = b.member(ana.user);
+      acme.people.push({ email: 'ana@acme.com', accountId: 'acc-ana' });
+      const saved = (guildId: string) =>
+        prisma.sdMember.findMany({ where: { guildId }, select: { githubLogin: true, jiraAccountId: true, jiraEmail: true } });
+
+      for (const member of [ana, inB]) await bot.command(member, 'team link', { jira: profile });
+      const { text } = await bot.command(ana, 'team link', { github: 'ana', jira: 'ana@acme.com' });
+      expect(text).toBe(`✓ Linked. <@${ana.id}> · GitHub \`ana\` · Jira ✓`);
+      const replaced = [{ githubLogin: 'ana', jiraAccountId: 'acc-ana', jiraEmail: 'ana@acme.com' }];
+      expect(await saved(a.id)).toEqual(replaced);
+
+      // The email that didn't match isn't left next to the account that stays.
+      await bot.command(ana, 'team link', { jira: 'typo@acme.com' });
+      expect(await saved(a.id)).toEqual(replaced);
+      expect(await saved(b.id)).toEqual([{ githubLogin: null, jiraAccountId: ACCOUNT, jiraEmail: null }]);
+    });
+
+    it("says nothing changed when Jira can't be asked either", async () => {
+      const ana = a.member('ana');
+      await bot.command(ana, 'team link', { jira: profile });
+      acme.respond = () => new Response(null, { status: 503 });
+      const { text } = await bot.command(ana, 'team link', { jira: 'typo@acme.com' });
+      expect(text).toContain(`✕ Nothing changed. <@${ana.id}> · no GitHub · Jira ✓\nJira isn't answering right now.`);
+      expect(text).toContain('I kept the Jira account');
+    });
+
+    it('never mixes up two links for the same person at the same moment', async () => {
+      const ana = a.member('ana');
+      // The profile link goes out right before the first query of the other command, then the second, and so on.
+      for (let query = 1; ; query++) {
+        let left = query;
+        let other: Promise<unknown> | undefined;
+        step.before = async () => {
+          if (--left > 0) return;
+          step.before = null;
+          other = bot.command(ana, 'team link', { jira: profile });
+        };
+        await bot.command(ana, 'team link', { jira: 'typo@acme.com' });
+        step.before = null;
+        if (!other) {
+          // Enough to have been there for each part of the lookup and the save.
+          expect(query).toBeGreaterThan(4);
+          break;
+        }
+        await other;
+        const saved = await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } });
+        expect([query, saved]).toEqual([query, [{ jiraAccountId: ACCOUNT, jiraEmail: null }]]);
+        await bot.command(ana, 'team unlink');
+      }
+    });
   });
 });

@@ -1,6 +1,6 @@
 import { InteractionContextType, MessageFlags, PermissionFlagsBits, SlashCommandBuilder } from 'discord.js';
 import { command } from '../../../core/define.js';
-import { info, ok } from '../../../core/embeds.js';
+import { err, info, ok } from '../../../core/embeds.js';
 import { UserError } from '../../../core/errors.js';
 import { log } from '../../../core/log.js';
 import type { Env } from '../../../env.js';
@@ -17,13 +17,13 @@ import {
   type LinkPatch,
 } from '../lib/team.js';
 
-/** `accountId` is null when nobody matches, and missing when Jira couldn't be asked. */
-async function lookUp(env: Env, guildId: string, email: string): Promise<{ accountId?: string | null; problem?: string }> {
+/** The Jira account with this email, or why there isn't one. */
+async function lookUp(env: Env, guildId: string, email: string): Promise<{ accountId: string } | { problem: string }> {
   try {
     const jira = await connectedJira(env, guildId);
     if (!jira) return { problem: notConnected(env) };
     const accountId = await findAccountId(jira, email);
-    return accountId ? { accountId } : { accountId, problem: "Jira didn't match that email to exactly one person." };
+    return accountId ? { accountId } : { problem: "Jira didn't match that email to exactly one person." };
   } catch (error) {
     if (error instanceof UserError) return { problem: error.message };
     log.warn('team: Jira user lookup failed', error);
@@ -85,7 +85,7 @@ export default command({
 
     const patch: LinkPatch = {};
     if (github) patch.githubLogin = normalizeGithubLogin(github);
-    let note = '';
+    let problem: string | null = null;
     if (jira) {
       const identity = parseJiraIdentity(jira);
       if ('jiraAccountId' in identity) {
@@ -94,20 +94,29 @@ export default command({
       } else {
         // The lookup can outlast Discord's 3 second reply window.
         await interaction.deferReply({ flags: MessageFlags.Ephemeral });
-        const { accountId, problem } = await lookUp(env, guildId, identity.jiraEmail);
-        const linked = (await listMembers(guildId)).some((m) => m.userId === target.id && m.jiraAccountId);
-        if (accountId === undefined && linked) {
-          note = `\n${problem} I kept the Jira account that was already linked. To change it now, paste your Jira profile link in \`jira\`.`;
-        } else {
+        const found = await lookUp(env, guildId, identity.jiraEmail);
+        if ('accountId' in found) {
+          patch.jiraAccountId = found.accountId;
           patch.jiraEmail = identity.jiraEmail;
-          patch.jiraAccountId = accountId ?? null;
-          if (problem) note = `\n${problem} To count your Jira work now, paste your Jira profile link in \`jira\` instead.`;
+        } else {
+          patch.unmatchedEmail = identity.jiraEmail;
+          problem = found.problem;
         }
       }
     }
 
     const member = await linkMember(guildId, target.id, patch);
-    const embed = ok(`Linked. ${describeMember(member)}${note}`);
+    const kept = problem !== null && member.jiraAccountId !== null;
+    const unchanged = kept && !github;
+    const lines = [`${unchanged ? 'Nothing changed.' : 'Linked.'} ${describeMember(member)}`];
+    if (problem) {
+      const whose = target.id === interaction.user.id ? 'your' : 'their';
+      const next = kept
+        ? `I kept the Jira account that was already linked. To change it, paste ${whose} Jira profile link in \`jira\`.`
+        : `To count ${whose} Jira work now, paste ${whose} Jira profile link in \`jira\` instead.`;
+      lines.push(`${problem} ${next}`);
+    }
+    const embed = (unchanged ? err : ok)(lines.join('\n'));
     if (interaction.deferred) {
       await interaction.editReply({ embeds: [embed], allowedMentions: { parse: [] } });
     } else {
