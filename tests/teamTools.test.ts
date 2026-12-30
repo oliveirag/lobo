@@ -642,6 +642,8 @@ describe('/meeting create where the person may not be able to write', () => {
     expect([await prisma.sdMeeting.count(), await prisma.job.count()]).toEqual([0, 0]);
   };
 
+  type Reply = Awaited<ReturnType<typeof create>>;
+  const refused = (reply: Reply, why: string) => expect([reply.ephemeral, reply.text]).toEqual([true, why]);
   const refusal = "✕ You can't post there. You need View Channel and Send Messages.";
 
   it.each([
@@ -655,8 +657,7 @@ describe('/meeting create where the person may not be able to write', () => {
 
     for (const weekly of [false, true]) {
       const reply = picked ? await create(ana, { channel: news, weekly }) : await create(ana, { weekly }, news);
-      expect(reply.ephemeral).toBe(true);
-      expect(reply.text).toBe(refusal);
+      refused(reply, refusal);
     }
     await nothingHappened();
   });
@@ -680,9 +681,7 @@ describe('/meeting create where the person may not be able to write', () => {
     news.deniedTo.set(al.id, 'SendMessages');
     const thread = news.thread('plans');
 
-    const reply = await create(ana, {}, thread);
-    expect(reply.ephemeral).toBe(true);
-    expect(reply.text).toBe("✕ You can't post there. You need View Channel and Send Messages in Threads.");
+    refused(await create(ana, {}, thread), "✕ You can't post there. You need View Channel and Send Messages in Threads.");
     await nothingHappened();
 
     expect((await create(al, {}, thread)).text).toContain('**Sync** is on for');
@@ -693,9 +692,8 @@ describe('/meeting create where the person may not be able to write', () => {
     const thread = a.channel('news').thread('plans');
     thread.locked = true;
 
-    const reply = await create(a.member('ana'), {}, thread);
-    expect(reply.ephemeral).toBe(true);
-    expect(reply.text).toBe("✕ You can't post there. You need View Channel, Send Messages in Threads and Manage Threads.");
+    const why = "✕ You can't post there. You need View Channel, Send Messages in Threads and Manage Threads.";
+    refused(await create(a.member('ana'), {}, thread), why);
     await nothingHappened();
 
     const moderator = a.member('al', { permissions: PermissionFlagsBits.ManageThreads });
@@ -707,8 +705,7 @@ describe('/meeting create where the person may not be able to write', () => {
     news.denied = missing;
     for (const [options, here] of [[{ channel: news }], [{}, news]] as const) {
       const reply = await create(a.member('ana'), options, here);
-      expect(reply.ephemeral).toBe(true);
-      expect(reply.text).toBe("✕ I can't post there. I need View Channel, Send Messages, and Embed Links.");
+      refused(reply, "✕ I can't post there. I need View Channel, Send Messages, and Embed Links.");
     }
     await nothingHappened();
   });
@@ -718,7 +715,7 @@ describe('/meeting create where the person may not be able to write', () => {
     const news = a.channel('news');
     news.denied = 'EmbedLinks';
     news.deniedTo.set(ana.id, 'ViewChannel');
-    expect((await create(ana, { channel: news })).text).toBe(refusal);
+    refused(await create(ana, { channel: news }), refusal);
     await nothingHappened();
   });
 });

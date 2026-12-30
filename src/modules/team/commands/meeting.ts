@@ -97,7 +97,7 @@ export default command({
     }
 
     const channel = interaction.options.getChannel('channel', false, [...TEXT_CHANNELS]) ?? interaction.channel;
-    // Discord doesn't tell lobo who can write in a channel he can't see, so then only his own problem counts.
+    // discord.js can't tell who may write in a channel lobo can't see, because Discord hides its settings from him.
     if (channel?.permissionsFor(interaction.client.user)?.has(PermissionFlagsBits.ViewChannel)) {
       requireWriter(channel, interaction.member);
     }

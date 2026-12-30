@@ -303,7 +303,8 @@ export class FakeMessage {
   }
 }
 
-const EVERYONE = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads];
+/** What people can do in a new channel. */
+const BY_DEFAULT = [PermissionFlagsBits.ViewChannel, PermissionFlagsBits.SendMessages, PermissionFlagsBits.SendMessagesInThreads];
 
 export class FakeChannel {
   readonly id = snowflake();
@@ -370,8 +371,7 @@ export class FakeChannel {
     if (this.failWith) throw this.failWith;
     if (this.deleted || !this.guild.channels.cache.has(this.id)) throw apiError(RESTJSONErrorCodes.UnknownChannel);
     if (!this.permissionsFor().has(PermissionFlagsBits.ViewChannel)) throw apiError(RESTJSONErrorCodes.MissingAccess);
-    const write = this.isThread() ? PermissionFlagsBits.SendMessagesInThreads : PermissionFlagsBits.SendMessages;
-    if (!this.permissionsFor().has(write)) throw apiError(RESTJSONErrorCodes.MissingPermissions);
+    if (!this.permissionsFor().has(PermissionFlagsBits.SendMessages)) throw apiError(RESTJSONErrorCodes.MissingPermissions);
     checkLimits(payload);
     return this.store(this.client.user, payload);
   }
@@ -394,18 +394,17 @@ export class FakeChannel {
     return this;
   }
   /**
-   * Everyone can see and write in a new channel. Owners and administrators can do everything.
+   * Everyone can see and write in a new channel, unless a test denies it.
    * For a channel lobo can't see, Discord only tells him that nobody else can see it either, true or not.
    */
   permissionsFor(who: FakeUser | FakeMember = this.client.user): PermissionsBitField {
-    const all = new PermissionsBitField(PermissionsBitField.All);
     if (who.id !== this.client.user.id) {
       const member = this.guild.members.cache.get(who.id);
       if (!member) return new PermissionsBitField();
-      if (who.id === this.guild.ownerId || member.permissions.has(PermissionFlagsBits.Administrator)) return all;
       const hidden = this.permissionsFor().has(PermissionFlagsBits.ViewChannel) ? [] : PermissionFlagsBits.ViewChannel;
-      return new PermissionsBitField([member.permissions, EVERYONE]).remove(this.deniedTo.get(who.id) ?? [], hidden);
+      return new PermissionsBitField([member.permissions, BY_DEFAULT]).remove(this.deniedTo.get(who.id) ?? [], hidden);
     }
+    const all = new PermissionsBitField(PermissionsBitField.All);
     // Nothing can be denied to an administrator, so lobo isn't one where something is.
     return new PermissionsBitField(this.denied).bitfield ? all.remove(this.denied, PermissionFlagsBits.Administrator) : all;
   }
