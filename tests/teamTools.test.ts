@@ -733,13 +733,14 @@ describe('/team link', () => {
       expect(await list()).toContain(`<@${ana.id}> · GitHub \`ana\` · Jira ✓`);
     });
 
+    const eva = { email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza' };
     describe.each<[string, string, FakeJiraSite['people']]>([
-      ['a longer email that starts the same', 'eva@example.co', [{ email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza' }]],
+      ['a longer email that starts the same', 'eva@example.co', [eva]],
       ['a name that starts with it', 'eva@example.com', [{ email: 'souza@example.com', accountId: 'acc-eva', name: 'eva@example.com' }]],
-      ['an email Jira hides (null)', 'eva@example.com', [{ email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza', hides: 'null' }]],
-      ['an email Jira hides (missing)', 'eva@example.com', [{ email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza', hides: 'missing' }]],
-      ['an email Jira hides (empty)', 'eva@example.com', [{ email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza', hides: 'empty' }]],
-      ['that email, but is an app', 'eva@example.com', [{ email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza', app: true }]],
+      ['an email Jira hides (null)', 'eva@example.com', [{ ...eva, hides: 'null' }]],
+      ['an email Jira hides (missing)', 'eva@example.com', [{ ...eva, hides: 'missing' }]],
+      ['an email Jira hides (empty)', 'eva@example.com', [{ ...eva, hides: 'empty' }]],
+      ['that email, but is an app', 'eva@example.com', [{ ...eva, app: true }]],
     ])('when the only one found has %s', (_, jira, people) => {
       beforeEach(() => {
         acme.people.push(...people);

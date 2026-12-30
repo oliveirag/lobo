@@ -15,9 +15,12 @@ describe('findAccountId', () => {
     expect(await findAccountId(jira(users), 'gui@example.com')).toBe('acc-1');
   });
 
-  it('takes an accent written as a character of its own for the same letter', async () => {
-    const users = [{ accountId: 'acc-1', emailAddress: 'José@example.com'.normalize('NFD') }];
-    expect(await findAccountId(jira(users), 'josé@example.com')).toBe('acc-1');
+  it.each([
+    ['an accent that is a character of its own', 'José@example.com'.normalize('NFD'), 'josé@example.com'],
+    // Only its lower case exists as one character.
+    ['a capital that only has the accent apart', 'J\u030C@example.com', 'j\u030C@example.com'],
+  ])('takes %s for the same letter', async (_, shown, typed) => {
+    expect(await findAccountId(jira([{ accountId: 'acc-1', emailAddress: shown }]), typed)).toBe('acc-1');
   });
 
   it('returns null when nobody or several people have that email', async () => {

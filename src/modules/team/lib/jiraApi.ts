@@ -32,7 +32,7 @@ const userList = z.array(
   z.object({ accountId: z.string(), emailAddress: z.string().nullish(), accountType: z.string().optional() }),
 );
 
-const plainEmail = (email: string): string => email.normalize('NFC').toLowerCase();
+const plainEmail = (email: string): string => email.toLowerCase().normalize('NFC');
 
 /**
  * The person whose email is exactly this one. Jira's search also finds longer emails and names that start with it, and

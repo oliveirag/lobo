@@ -17,13 +17,17 @@ import {
   type LinkPatch,
 } from '../lib/team.js';
 
+/** The same for a hidden email as for none, so nobody learns that a hidden account is there. */
+const NOT_FOUND =
+  "I couldn't find a Jira account that shows that email. Jira hides most emails, so this happens with correct ones too.";
+
 /** The Jira account with this email, or why there isn't one. */
 async function lookUp(env: Env, guildId: string, email: string): Promise<{ accountId: string } | { problem: string }> {
   try {
     const jira = await connectedJira(env, guildId);
     if (!jira) return { problem: notConnected(env) };
     const accountId = await findAccountId(jira, email);
-    return accountId ? { accountId } : { problem: "I couldn't find a Jira account that shows that email. Jira hides most emails, so this happens with correct ones too." };
+    return accountId ? { accountId } : { problem: NOT_FOUND };
   } catch (error) {
     if (error instanceof UserError) return { problem: error.message };
     log.warn('team: Jira user lookup failed', error);
@@ -41,7 +45,9 @@ export default command({
         .setName('link')
         .setDescription('Link your GitHub and Jira so your work counts toward stats.')
         .addStringOption((o) => o.setName('github').setDescription('GitHub username'))
-        .addStringOption((o) => o.setName('jira').setDescription('Your Jira profile link (an email only works if Jira shows it)'))
+        .addStringOption((o) =>
+          o.setName('jira').setDescription('Your Jira profile link (an email only works if Jira shows it)'),
+        )
         .addUserOption((o) => o.setName('member').setDescription('Link someone else (managers only)')),
     )
     .addSubcommand((s) =>
