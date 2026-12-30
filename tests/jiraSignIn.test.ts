@@ -245,7 +245,7 @@ describe('connecting Jira', () => {
       expect((await bot.command(a.member('al'), 'team list')).text).toContain('Jira ✓');
 
       const missing = await bot.command(b.member('ben'), 'team link', { jira: 'ana@example.com' });
-      expect(missing.text).toContain("Jira didn't match that email");
+      expect(missing.text).toContain("I couldn't find a Jira account that shows that email");
       expect(missing.text).toContain('profile link');
     });
 

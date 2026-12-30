@@ -145,7 +145,8 @@ The `team` module is for a group working on a project: who's who, standups, meet
 progress stats. It starts off in a new server; turn on **Team tools** in `/setup`. Stats come
 from the GitHub and Jira events above, so set those feeds up first.
 
-- `/team link github:<login> jira:<email or Jira profile link>`: everyone runs this once so their work counts.
+- `/team link github:<login> jira:<Jira profile link>`: everyone runs this once so their work counts. Open your profile
+  in Jira and copy its address. An email works only if Jira shows it, see [Connecting Jira](#connecting-jira).
   Managers can link others with `member:`. `/team list`, `/team unlink`.
 - `/deadline add title date [time]`, `/deadline list`, `/deadline done id`. Reminders go out 7, 2, and 1 day
   before, and a board in the deadlines channel keeps itself current.
@@ -181,8 +182,9 @@ lobo only gets read access, to what that person can see. Members only see sprint
 it. **Disconnect** deletes the saved login. If Jira stops accepting it, or nothing used it for 90 days, a manager has to
 sign in again.
 
-Without Jira connected, people can paste their Jira profile link into `/team link` instead of an email.
-An email that Jira can't match to exactly one person never replaces an account that is already linked.
+In `/team link`, a Jira profile link always works, also without Jira connected. An email works only if Jira shows lobo an
+account with exactly that email. Atlassian hides most emails from apps, often all but the one of the person who connected
+Jira, so most people need the profile link. An email that doesn't match never replaces an account that is already linked.
 
 If you host lobo yourself, this also needs `ENCRYPTION_KEY` and `PUBLIC_URL` from above, and an app at
 [Atlassian](https://developer.atlassian.com/console/myapps/) (OAuth 2.0, resource-level access):

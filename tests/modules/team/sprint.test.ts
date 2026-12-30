@@ -7,17 +7,23 @@ const SITE = 'https://sd.atlassian.net';
 describe('findAccountId', () => {
   const jira = (users: unknown) => ({ get: async () => users });
 
-  it('returns the one person matching an email', async () => {
+  it('returns the person with that email', async () => {
     const users = [
-      { accountId: 'acc-1', accountType: 'atlassian' },
-      { accountId: 'app', accountType: 'app' },
+      { accountId: 'acc-1', accountType: 'atlassian', emailAddress: 'gui@example.com' },
+      { accountId: 'app', accountType: 'app', emailAddress: 'gui@example.com' },
     ];
     expect(await findAccountId(jira(users), 'gui@example.com')).toBe('acc-1');
   });
 
-  it('returns null for no match or several', async () => {
+  it('takes an accent written as a character of its own for the same letter', async () => {
+    const users = [{ accountId: 'acc-1', emailAddress: 'José@example.com'.normalize('NFD') }];
+    expect(await findAccountId(jira(users), 'josé@example.com')).toBe('acc-1');
+  });
+
+  it('returns null when nobody or several people have that email', async () => {
     expect(await findAccountId(jira([]), 'x@y.z')).toBeNull();
-    expect(await findAccountId(jira([{ accountId: 'a' }, { accountId: 'b' }]), 'x@y.z')).toBeNull();
+    const twins = ['a', 'b'].map((accountId) => ({ accountId, emailAddress: 'x@y.z' }));
+    expect(await findAccountId(jira(twins), 'x@y.z')).toBeNull();
   });
 });
 

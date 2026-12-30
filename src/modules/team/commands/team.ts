@@ -23,7 +23,7 @@ async function lookUp(env: Env, guildId: string, email: string): Promise<{ accou
     const jira = await connectedJira(env, guildId);
     if (!jira) return { problem: notConnected(env) };
     const accountId = await findAccountId(jira, email);
-    return accountId ? { accountId } : { problem: "Jira didn't match that email to exactly one person." };
+    return accountId ? { accountId } : { problem: "I couldn't find a Jira account that shows that email. Jira hides most emails, so this happens with correct ones too." };
   } catch (error) {
     if (error instanceof UserError) return { problem: error.message };
     log.warn('team: Jira user lookup failed', error);
@@ -41,7 +41,7 @@ export default command({
         .setName('link')
         .setDescription('Link your GitHub and Jira so your work counts toward stats.')
         .addStringOption((o) => o.setName('github').setDescription('GitHub username'))
-        .addStringOption((o) => o.setName('jira').setDescription('Jira login email (or your Jira profile link)'))
+        .addStringOption((o) => o.setName('jira').setDescription('Your Jira profile link (an email only works if Jira shows it)'))
         .addUserOption((o) => o.setName('member').setDescription('Link someone else (managers only)')),
     )
     .addSubcommand((s) =>
