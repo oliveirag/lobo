@@ -42,7 +42,7 @@ export function parseJiraIdentity(raw: string): { jiraEmail: string } | { jiraAc
 export interface LinkPatch {
   githubLogin?: string;
   jiraEmail?: string | null;
-  jiraAccountId?: string | null;
+  jiraAccountId?: string;
   /** An email without a known Jira account. Saved only for someone who has no account linked. */
   unmatchedEmail?: string;
 }
