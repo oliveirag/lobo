@@ -87,7 +87,7 @@ export default command({
 
     const github = interaction.options.getString('github');
     const jira = interaction.options.getString('jira');
-    if (!github && !jira) throw new UserError('Give me a GitHub username, a Jira email, or both.');
+    if (!github && !jira) throw new UserError('Give me a GitHub username, a Jira profile link, or both.');
 
     const patch: LinkPatch = {};
     if (github) patch.githubLogin = normalizeGithubLogin(github);

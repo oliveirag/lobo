@@ -650,7 +650,7 @@ describe('/team link', () => {
     'ana@acme.com https://evil.example',
   ])("refuses %j as a Jira email, and saves nothing", async (jira) => {
     const { text } = await bot.command(manager(a), 'team link', { github: 'ana', jira });
-    expect(text).toBe('✕ Use the email you log into Jira with, or your Jira profile link.');
+    expect(text).toBe('✕ Use your Jira profile link, or the email you log into Jira with.');
     expect(await list()).toContain('Nobody yet.');
   });
 
@@ -676,10 +676,17 @@ describe('/team link', () => {
     `<https://acme.atlassian.net/jira/people/${ACCOUNT}>`,
     `my profile: https://acme.atlassian.net/jira/people/${ACCOUNT}`,
     `https://acme.atlassian.net/jira/people/${ACCOUNT}?ref=ana@acme.com`,
+    // How some browsers copy it.
+    `https://acme.atlassian.net/jira/people/${ACCOUNT.replace(':', '%3A')}`,
+    `https://acme.atlassian.net/jira/people/${ACCOUNT.replace(':', '%3a')}?ref=1`,
   ])('takes the Jira profile %j', async (jira) => {
     await bot.command(manager(a), 'team link', { jira });
     expect(await list()).toContain('Jira ✓');
     expect(await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } })).toEqual([{ jiraAccountId: ACCOUNT, jiraEmail: null }]);
+  });
+
+  it('asks for a profile link when nothing was given', async () => {
+    expect((await bot.command(a.member('ana'), 'team link')).text).toBe('✕ Give me a GitHub username, a Jira profile link, or both.');
   });
 
   it('shows a link that was saved as an email before as plain text, and keeps it', async () => {
