@@ -662,6 +662,12 @@ describe('/meeting create where the person may not be able to write', () => {
     await nothingHappened();
   });
 
+  it("refuses another server's channel, even for an administrator", async () => {
+    const boss = a.member('boss', { permissions: PermissionFlagsBits.Administrator });
+    refused(await create(boss, { channel: b.channel('general') }), refusal);
+    await nothingHappened();
+  });
+
   it('posts where they can write, also from a channel where they only read', async () => {
     const ana = a.member('ana');
     const news = a.channel('news');

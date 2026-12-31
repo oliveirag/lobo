@@ -399,7 +399,8 @@ export class FakeChannel {
    */
   permissionsFor(who: FakeUser | FakeMember = this.client.user): PermissionsBitField {
     if (who.id !== this.client.user.id) {
-      const member = this.guild.members.cache.get(who.id);
+      // Like discord.js, takes a member as they are, even one of another server.
+      const member = who instanceof FakeMember ? who : this.guild.members.cache.get(who.id);
       if (!member) return new PermissionsBitField();
       const hidden = this.permissionsFor().has(PermissionFlagsBits.ViewChannel) ? [] : PermissionFlagsBits.ViewChannel;
       return new PermissionsBitField([member.permissions, BY_DEFAULT]).remove(this.deniedTo.get(who.id) ?? [], hidden);

@@ -30,7 +30,8 @@ function requireWriter(channel: GuildTextBasedChannel, member: GuildMember): voi
   } else {
     needed.set(PermissionFlagsBits.SendMessages, 'Send Messages');
   }
-  if (!channel.permissionsFor(member)?.has([...needed.keys()])) {
+  // In another server's channel, discord.js would go by the roles they have here.
+  if (channel.guildId !== member.guild.id || !channel.permissionsFor(member)?.has([...needed.keys()])) {
     throw new UserError(`You can't post there. You need ${joinWords([...needed.values()])}.`);
   }
 }
