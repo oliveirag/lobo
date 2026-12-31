@@ -650,7 +650,7 @@ describe('/team link', () => {
     'ana@acme.com https://evil.example',
   ])("refuses %j as a Jira email, and saves nothing", async (jira) => {
     const { text } = await bot.command(manager(a), 'team link', { github: 'ana', jira });
-    expect(text).toBe('✕ Use the email you log into Jira with, or your Jira profile link.');
+    expect(text).toBe('✕ Use your Jira profile link, or the email you log into Jira with.');
     expect(await list()).toContain('Nobody yet.');
   });
 
@@ -676,10 +676,17 @@ describe('/team link', () => {
     `<https://acme.atlassian.net/jira/people/${ACCOUNT}>`,
     `my profile: https://acme.atlassian.net/jira/people/${ACCOUNT}`,
     `https://acme.atlassian.net/jira/people/${ACCOUNT}?ref=ana@acme.com`,
+    // How some browsers copy it.
+    `https://acme.atlassian.net/jira/people/${ACCOUNT.replace(':', '%3A')}`,
+    `https://acme.atlassian.net/jira/people/${ACCOUNT.replace(':', '%3a')}?ref=1`,
   ])('takes the Jira profile %j', async (jira) => {
     await bot.command(manager(a), 'team link', { jira });
     expect(await list()).toContain('Jira ✓');
     expect(await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } })).toEqual([{ jiraAccountId: ACCOUNT, jiraEmail: null }]);
+  });
+
+  it('asks for a profile link when nothing was given', async () => {
+    expect((await bot.command(a.member('ana'), 'team link')).text).toBe('✕ Give me a GitHub username, a Jira profile link, or both.');
   });
 
   it('shows a link that was saved as an email before as plain text, and keeps it', async () => {
@@ -709,6 +716,7 @@ describe('/team link', () => {
 
   describe('with an email that Jira looks up', () => {
     const profile = `https://acme.atlassian.net/jira/people/${ACCOUNT}`;
+    const NO_MATCH = "I couldn't find a Jira account that shows that email. Jira hides most emails, so this happens with correct ones too.";
     let acme: FakeJiraSite;
 
     beforeEach(async () => {
@@ -726,10 +734,56 @@ describe('/team link', () => {
       const { text } = await bot.command(ana, 'team link', { jira });
       expect(text).toBe(
         `✕ Nothing changed. <@${ana.id}> · GitHub \`ana\` · Jira ✓\n` +
-          "Jira didn't match that email to exactly one person. I kept the Jira account that was already linked. " +
+          `${NO_MATCH} I kept the Jira account that was already linked. ` +
           'To change it, paste your Jira profile link in `jira`.',
       );
       expect(await list()).toContain(`<@${ana.id}> · GitHub \`ana\` · Jira ✓`);
+    });
+
+    const eva = { email: 'eva@example.com', accountId: 'acc-eva', name: 'Eva Souza' };
+    describe.each<[string, string, FakeJiraSite['people']]>([
+      ['a longer email that starts the same', 'eva@example.co', [eva]],
+      ['a name that starts with it', 'eva@example.com', [{ email: 'souza@example.com', accountId: 'acc-eva', name: 'eva@example.com' }]],
+      ['an email Jira hides (null)', 'eva@example.com', [{ ...eva, hides: 'null' }]],
+      ['an email Jira hides (missing)', 'eva@example.com', [{ ...eva, hides: 'missing' }]],
+      ['an email Jira hides (empty)', 'eva@example.com', [{ ...eva, hides: 'empty' }]],
+      ['that email, but is an app', 'eva@example.com', [{ ...eva, app: true }]],
+    ])('when the only one found has %s', (_, jira, people) => {
+      beforeEach(() => {
+        acme.people.push(...people);
+      });
+
+      it('links nobody, and asks for the profile link without saying who was found', async () => {
+        const ana = a.member('ana');
+        const { text } = await bot.command(ana, 'team link', { jira });
+        const line = `<@${ana.id}> · no GitHub · Jira ${jira.replace('@', '\\@')} (not matched yet)`;
+        expect(text).toBe(`✓ Linked. ${line}\n${NO_MATCH} To count your Jira work now, paste your Jira profile link in \`jira\` instead.`);
+        expect(await list()).toContain(line);
+      });
+
+      it('keeps the account that was linked before', async () => {
+        const ana = a.member('ana');
+        await bot.command(ana, 'team link', { jira: profile });
+        const { text } = await bot.command(ana, 'team link', { jira });
+        const line = `<@${ana.id}> · no GitHub · Jira ✓`;
+        expect(text).toBe(
+          `✕ Nothing changed. ${line}\n${NO_MATCH} I kept the Jira account that was already linked. To change it, paste your Jira profile link in \`jira\`.`,
+        );
+        expect(await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } })).toEqual([{ jiraAccountId: ACCOUNT, jiraEmail: null }]);
+      });
+    });
+
+    it('links the account with exactly that email, in other upper and lower case and among other results', async () => {
+      acme.people.push(
+        { email: 'eva@example.com.br', accountId: 'acc-longer' },
+        { email: 'eva@example.com', accountId: 'acc-app', app: true },
+        { email: 'other@example.com', accountId: 'acc-hidden', name: 'eva@example.com', hides: 'null' },
+        { email: 'Eva@Example.com', accountId: 'acc-eva' },
+      );
+      const ana = a.member('ana');
+      const { text } = await bot.command(ana, 'team link', { jira: 'eva@example.COM' });
+      expect(text).toBe(`✓ Linked. <@${ana.id}> · no GitHub · Jira ✓`);
+      expect(await prisma.sdMember.findMany({ select: { jiraAccountId: true, jiraEmail: true } })).toEqual([{ jiraAccountId: 'acc-eva', jiraEmail: 'eva@example.com' }]);
     });
 
     it("keeps the right person's account when a manager links them, and still saves the GitHub name", async () => {
@@ -738,7 +792,7 @@ describe('/team link', () => {
       const { text } = await bot.command(manager(a), 'team link', { member: ben, github: 'ben', jira: 'typo@acme.com' });
       expect(text).toBe(
         `✓ Linked. <@${ben.id}> · GitHub \`ben\` · Jira ✓\n` +
-          "Jira didn't match that email to exactly one person. I kept the Jira account that was already linked. " +
+          `${NO_MATCH} I kept the Jira account that was already linked. ` +
           'To change it, paste their Jira profile link in `jira`.',
       );
 
@@ -746,7 +800,7 @@ describe('/team link', () => {
       const first = await bot.command(manager(a), 'team link', { member: ana, github: 'ana', jira: 'typo@acme.com' });
       expect(first.text).toBe(
         `✓ Linked. <@${ana.id}> · GitHub \`ana\` · Jira typo\\@acme.com (not matched yet)\n` +
-          "Jira didn't match that email to exactly one person. To count their Jira work now, paste their Jira profile link in `jira` instead.",
+          `${NO_MATCH} To count their Jira work now, paste their Jira profile link in \`jira\` instead.`,
       );
       expect((await list()).split('\n').slice(-2)).toEqual([
         `<@${ben.id}> · GitHub \`ben\` · Jira ✓`,

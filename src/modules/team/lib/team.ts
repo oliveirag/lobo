@@ -33,10 +33,10 @@ export function parseJiraIdentity(raw: string): { jiraEmail: string } | { jiraAc
   // An accent can be a character of its own, and then Jira wouldn't find the email.
   const email = text.replace(/^mailto:/i, '').normalize('NFC');
   if (EMAIL.test(email)) return { jiraEmail: email.toLowerCase() };
-  // Not from inside a Markdown link.
-  const id = text.replace(/^[^[\]()]*\/people\//, '').replace(/[/?#].*$/, '');
+  // Not from inside a Markdown link. Some browsers copy the colon as "%3A".
+  const id = text.replace(/^[^[\]()]*\/people\//, '').replace(/[/?#].*$/, '').replace(/%3A/i, ':');
   if (ACCOUNT_ID.test(id)) return { jiraAccountId: id };
-  throw new UserError('Use the email you log into Jira with, or your Jira profile link.');
+  throw new UserError('Use your Jira profile link, or the email you log into Jira with.');
 }
 
 export interface LinkPatch {

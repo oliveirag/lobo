@@ -19,6 +19,17 @@ export interface FakeIssue {
   assignee?: string;
 }
 
+/** Someone with an account on a Jira site. */
+interface FakePerson {
+  email: string;
+  accountId: string;
+  /** Their own name in Jira. */
+  name?: string;
+  /** Keeps the email out of what Jira answers. Its docs say both null and missing. */
+  hides?: 'null' | 'missing' | 'empty';
+  app?: boolean;
+}
+
 interface FakeSprint {
   name: string;
   goal?: string;
@@ -36,7 +47,7 @@ interface Board {
 export class FakeJiraSite {
   readonly cloudId = randomUUID();
   readonly url: string;
-  readonly people: { email: string; accountId: string }[] = [];
+  readonly people: FakePerson[] = [];
   /** Answers instead of the site when it returns something. Gets the address the way Jira's docs write it. */
   respond: ((url: URL) => Response | undefined) | null = null;
   private readonly boards: Board[] = [];
@@ -62,7 +73,10 @@ export class FakeJiraSite {
     const { pathname: path, searchParams: query } = url;
     if (path === '/rest/api/3/myself') return Response.json({ accountId: 'whoever-signed-in' });
     if (path === '/rest/api/3/user/search') {
-      return Response.json(this.people.filter((p) => p.email === query.get('query')).map(({ accountId }) => ({ accountId, accountType: 'atlassian' })));
+      const typed = (query.get('query') ?? '').toLowerCase();
+      // The start of a name or an email is enough for Jira.
+      const found = this.people.filter((p) => [p.email, p.name ?? ''].some((text) => text.toLowerCase().startsWith(typed)));
+      return Response.json(found.map(asJiraUser));
     }
     if (path === '/rest/agile/1.0/board') {
       const boards = this.boards.filter((b) => b.projects.includes(query.get('projectKeyOrId') ?? ''));
@@ -83,6 +97,13 @@ export class FakeJiraSite {
     return new Response(null, { status: 404 });
   }
 }
+
+const asJiraUser = ({ email, accountId, name = 'Someone', hides, app }: FakePerson) => ({
+  accountId,
+  accountType: app ? 'app' : 'atlassian',
+  displayName: name,
+  ...(hides === 'missing' ? {} : { emailAddress: hides === 'null' ? null : hides === 'empty' ? '' : email }),
+});
 
 const asJiraIssue = ({ key, summary, category = 'new', status = category, assignee }: FakeIssue) => ({
   key,

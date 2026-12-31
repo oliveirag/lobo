@@ -29,14 +29,20 @@ const MAX_BOARDS = 5;
 const MAX_SPRINTS = 10;
 
 const userList = z.array(
-  z.object({ accountId: z.string(), displayName: z.string().optional(), accountType: z.string().optional() }),
+  z.object({ accountId: z.string(), emailAddress: z.string().nullish(), accountType: z.string().optional() }),
 );
 
-/** Jira hides most emails, but user search still matches on them. Null when nobody (or several people) match. */
+const plainEmail = (email: string): string => email.toLowerCase().normalize('NFC');
+
+/**
+ * The person whose email is exactly this one. Jira's search also finds longer emails and names that start with it, and
+ * hides most emails, so it's null unless Jira shows the email on one account.
+ */
 export async function findAccountId(jira: JiraReader, email: string): Promise<string | null> {
   const users = userList.parse(await jira.get(`/rest/api/3/user/search?query=${encodeURIComponent(email)}`));
   const people = users.filter((u) => !u.accountType || u.accountType === 'atlassian');
-  return people.length === 1 ? people[0]!.accountId : null;
+  const matches = people.filter((u) => u.emailAddress && plainEmail(u.emailAddress) === plainEmail(email));
+  return matches.length === 1 ? matches[0]!.accountId : null;
 }
 
 const boards = z.object({ values: z.array(z.object({ id: z.number(), type: z.string().optional() })) });
