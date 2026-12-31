@@ -151,7 +151,8 @@ from the GitHub and Jira events above, so set those feeds up first.
   before, and a board in the deadlines channel keeps itself current.
 - `/meeting create title date time [length] [weekly] [location] [channel]`: posts RSVP buttons, creates a
   Discord event (needs Create Events), and pings everyone going or maybe 1 hour and 10 minutes before.
-  Weekly meetings post next week's copy when they start. `/meeting list`, `/meeting cancel id`.
+  You can only post one where you can write yourself. Weekly meetings post next week's copy when they start.
+  `/meeting list`, `/meeting cancel id`.
 - `/sprint [project]`: the active sprint's to do, in progress, and done, with who owns what. Only for Jira projects the
   server follows. Needs Jira connected, see below.
 - `/progress [member] [days]`: commits, PRs, reviews, Jira issues done, and standup attendance.
